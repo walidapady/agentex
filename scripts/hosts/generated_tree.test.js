@@ -426,13 +426,17 @@ async function main() {
       fs.mkdirSync(repo, { recursive: true });
       const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' });
       git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't');
-      fs.writeFileSync(path.join(repo, '.env'), 'FAKE_TOKEN=zzzsupersecret123456\n');
       fs.writeFileSync(path.join(repo, 'clean.txt'), 'hello\n');
       git('add', '-A'); git('commit', '-qm', 'init');
+      // .env stays UNTRACKED: it is the needle source (read from the project dir),
+      // never a scanned tracked file. Committing it would itself be a leak
+      // (env-file-tracked) and poison the clean phase.
+      fs.writeFileSync(path.join(repo, '.env'), 'FAKE_TOKEN=zzzsupersecret123456\n');
       const script = path.join(installRoot, 'scripts', 'secret_scan.js');
       const env = shimEnv({ roots: [genRoot, repo, tmpRoot], spawnRules: ['git-read'], logName: 'f4.jsonl' });
       const clean = runNode([script, '--tracked', '--project', repo], { cwd: repo, env });
       assert.strictEqual(clean.status, 0, `${clean.stderr}\n${clean.stdout}`);
+      assert.strictEqual(JSON.parse(clean.stdout.trim()).result, 'CLEAN');
       assert.ok(!clean.stdout.includes('zzzsupersecret123456'));
       fs.writeFileSync(path.join(repo, 'clean.txt'), 'token is zzzsupersecret123456\n');
       const leaky = runNode([script, '--tracked', '--project', repo], { cwd: repo, env });

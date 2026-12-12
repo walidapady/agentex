@@ -101,9 +101,20 @@ function spawnAllowed(file, args) {
   if (STUB && SPAWN_RULES.has('stub') && cmdStr.includes(STUB)) return 'stub';
   if (SPAWN_RULES.has('node-install')) {
     const script = (args || []).find((a) => typeof a === 'string' && /\.js$/.test(a));
-    if ((file === process.execPath || /(?:^|\s)"?node"?\s/.test(cmdStr)) && script && insideRoots(path.resolve(script))) return 'node-install';
-    if (SPAWN_RULES.has('node-install') && /(?:^|\s)"?node"?\s/.test(cmdStr)) {
-      const inCmd = [...cmdStr.matchAll(/"([^"]+\.js)"/g)].map((m) => m[1]);
+    if (file === process.execPath && script && insideRoots(path.resolve(script))) return 'node-install';
+    // Shell-command form (ci_gate spawns preflight/stub as one shell string):
+    // `"C:\…\node.exe" "C:\…\allowed.js" --flag "value"`. Authorized ONLY when the
+    // executable token is node itself, a .js script inside the roots is present, and
+    // no shell metacharacters appear outside quoted segments.
+    const exeMatch = cmdStr.trim().match(/^(?:"([^"]+)"|'([^']+)'|(\S+))/);
+    const exe = exeMatch && (exeMatch[1] || exeMatch[2] || exeMatch[3]);
+    const base = exe ? path.basename(exe).toLowerCase() : '';
+    const unquoted = cmdStr.replace(/"[^"]*"|'[^']*'/g, '');
+    if ((base === 'node' || base === 'node.exe' || exe === process.execPath)
+      && !/[;&|`$<>\n\r]/.test(unquoted)) {
+      const inCmd = [...cmdStr.matchAll(/"([^"]+\.js)"/g)].map((m) => m[1])
+        .concat([...cmdStr.matchAll(/'([^']+\.js)'/g)].map((m) => m[1]))
+        .concat([...unquoted.matchAll(/(\S+\.js)/g)].map((m) => m[1]));
       if (inCmd.some((s) => insideRoots(path.resolve(s)))) return 'node-install';
     }
   }
@@ -113,8 +124,16 @@ function spawnAllowed(file, args) {
       : cmdStr.trim().split(/\s+/);
     const i = arr[0] === 'git' ? 1 : 0;
     const rest = arr.slice(i);
-    const sub = rest[0] === '-c' ? rest[2] : rest[0];
-    if (sub === 'config' && rest.some((a) => a === '--get' || a === '--get-regexp' || a === '--get-all' || a === '--list' || a === '-l')) return 'git-read';
+    // Skip git global options before the subcommand: -C <dir> / -c <k=v> pairs
+    // (migrate.js:49 uses `git -C <root> -c core.quotepath=off <cmd>`) and bare
+    // boolean flags. Anything else starting with '-' is treated as the subcommand
+    // candidate and will fail the allowlist below.
+    let subAt = 0;
+    while (rest[subAt] === '-C' || rest[subAt] === '-c') subAt += 2;
+    while (['-p', '--paginate', '--no-pager', '--literal-pathspecs'].includes(rest[subAt])) subAt += 1;
+    const sub = rest[subAt];
+    const subArgs = rest.slice(subAt + 1);
+    if (sub === 'config' && subArgs.some((a) => a === '--get' || a === '--get-regexp' || a === '--get-all' || a === '--list' || a === '-l')) return 'git-read';
     if (['ls-files', 'show', 'status', 'check-ignore', 'rev-parse', 'diff'].includes(sub)) return 'git-read';
   }
   return null;
