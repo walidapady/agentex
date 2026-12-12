@@ -231,6 +231,16 @@ test('relocateRefs: literal pairs apply only inside the path scope', () => {
   assert.throws(() => T.TRANSFORMS.relocateRefs(files, {}), /pairs required/);
 });
 
+test('moveFiles: single files relocate; missing source or collision throws', () => {
+  const files = tree({ '.env.example': 'x', 'settings.example.json': 'y', 'keep.md': 'z' });
+  T.TRANSFORMS.moveFiles(files, { pairs: [['.env.example', '.opencode/.env.example'], ['settings.example.json', '.opencode/settings.example.json']] });
+  assert.deepStrictEqual([...files.keys()].sort(), ['.opencode/.env.example', '.opencode/settings.example.json', 'keep.md']);
+  assert.throws(() => T.TRANSFORMS.moveFiles(files, { pairs: [['nope.txt', '.opencode/nope.txt']] }), /moveFiles: nope\.txt not found/);
+  const clash = tree({ 'a.txt': 'x', 'b.txt': 'y' });
+  assert.throws(() => T.TRANSFORMS.moveFiles(clash, { pairs: [['a.txt', 'b.txt']] }), /already exists/);
+  assert.throws(() => T.TRANSFORMS.moveFiles(clash, {}), /pairs required/);
+});
+
 test('applyTransforms runs in order and rejects an unknown transform', () => {
   const files = tree({ 'skills/a/SKILL.md': '---\nname: a\n---\n${CLAUDE_PLUGIN_ROOT}/x' });
   T.applyTransforms(files, [['pluginRoot', {}], ['preamble', { text: 'root {root}' }]], CTX);

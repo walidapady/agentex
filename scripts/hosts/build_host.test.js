@@ -397,6 +397,20 @@ test('this repo, opencode: native .opencode layout, converted agents, no Claude 
   const skillDirs = [...new Set(b.paths.map((p) => p.match(/^\.opencode\/skills\/([^/]+)\/SKILL\.md$/)?.[1]).filter(Boolean))].sort();
   assert.strictEqual(skillDirs.length, 17, `17 skills preserved, got ${skillDirs.join(', ')}`);
   assert.ok(!b.has('.opencode/skills/browser-testing/scripts/ci_gate.js'), 'the SKILL.md-less forwarder is dropped');
+  // Option B (approved): the install is self-contained — every runtime tree moved under
+  // .opencode/, so root-relative topology (and every __dirname traversal) is preserved.
+  for (const moved of ['.opencode/scripts/lib/project_config.js', '.opencode/scripts/lib/scaffold.js',
+    '.opencode/scripts/secret_scan.js', '.opencode/templates/config/project.json',
+    '.opencode/test/suite1', '.opencode/references/tracker/jira-boards.md',
+    '.opencode/docs/putting-your-project-in-git.md', '.opencode/.env.example',
+    '.opencode/settings.example.json', '.opencode/.claude-plugin/plugin.json']) {
+    assert.ok(b.paths.some((p) => p === moved || p.startsWith(`${moved}/`)), `self-contained tree is missing ${moved}`);
+  }
+  for (const root of ['scripts', 'templates', 'test', 'references', 'docs', '.claude-plugin']) {
+    assert.deepStrictEqual(b.under(root), [], `root ${root}/ must be moved under .opencode/`);
+  }
+  assert.ok(!b.has('.env.example') && !b.has('settings.example.json'), 'root files moved under .opencode/');
+  assert.strictEqual(b.res.config.publish, false, 'opencode host must not publish while uncertified');
   // No unresolved Claude placeholders anywhere in the tree.
   for (const p of b.paths) {
     if (!/\.(md|js|json)$/.test(p)) continue;
@@ -422,12 +436,18 @@ test('this repo, opencode: native .opencode layout, converted agents, no Claude 
   assert.ok(exec.includes('$ARGUMENTS') && exec.includes('target described below'), 'execute-test body preserved');
   assert.match(b.read('.opencode/skills/test-execution/SKILL.md'), /AgenTeX on OpenCode[\s\S]*<agentex-root>/);
   assert.match(b.read('.opencode/skills/test-design/SKILL.md'), /`question` tool call/, 'AskUserQuestion renamed');
-  // Runtime joins relocated: scaffold samples, secret-scan require, CI settings path.
-  assert.ok(b.read('scripts/lib/scaffold.js').includes("path.join(pluginRoot, '.opencode', 'skills', 'api-integration'"));
-  assert.ok(b.read('scripts/lib/secret_scan_core.js').includes("require('../../.opencode/skills/test-execution/scripts/ci_preflight.js')"));
-  assert.ok(b.read('.opencode/skills/test-execution/scripts/ci_gate.js').includes("path.join(PLUGIN_ROOT, '.opencode', 'skills', 'test-execution'"));
+  // Runtime joins: under Option B the original strings are correct unedited (the whole
+  // topology moved together) — scaffold samples, secret-scan require, CI settings path.
+  assert.ok(b.read('.opencode/scripts/lib/scaffold.js').includes("path.join(pluginRoot, 'skills', 'api-integration'"));
+  assert.ok(b.read('.opencode/scripts/lib/secret_scan_core.js').includes("require('../../skills/test-execution/scripts/ci_preflight.js')"));
+  assert.ok(b.read('.opencode/skills/test-execution/scripts/ci_gate.js').includes("path.join(PLUGIN_ROOT, 'skills', 'test-execution'"));
+  assert.ok(b.read('.opencode/skills/test-execution/scripts/ci_gate.js').includes("path.resolve(__dirname, '..', '..', '..')"), 'PLUGIN_ROOT resolves to the .opencode install root');
   assert.ok(b.has('OPENCODE.md'), 'overlay note ships at the branch root');
-  assert.ok(b.has('.claude-plugin/plugin.json'), 'manifest kept inert so version reads keep working');
+  assert.ok(b.has('.opencode/.claude-plugin/plugin.json'), 'manifest kept inert under .opencode/ so version reads keep working');
+  assert.ok(!b.has('.claude-plugin/plugin.json'), 'no manifest left at the branch root');
+  assert.match(b.read('.opencode/agents/qa-executor.md'), /resource: "\*\*\/id_ed25519\*"/, 'ssh key reads denied');
+  assert.match(b.read('.opencode/agents/qa-executor.md'), /resource: "\*\*\/\.aws\/\*\*"/, 'aws config reads denied');
+  assert.match(b.read('.opencode/agents/api-executor.md'), /resource: "az \*"/, 'executors never run az directly');
 });
 
 test('this repo, opencode: generation is deterministic (same source → same tree)', () => {
@@ -435,6 +455,26 @@ test('this repo, opencode: generation is deterministic (same source → same tre
   const c = buildHostCommit({ cwd: REPO, source: 'HEAD', host: 'opencode' });
   assert.strictEqual(a.ok && c.ok, true);
   assert.strictEqual(git(REPO, 'rev-parse', `${a.commit}^{tree}`), git(REPO, 'rev-parse', `${c.commit}^{tree}`));
+});
+
+// Byte-level regression (Rev. 2 plan §9 RB2): trees built from the 5677a10 baseline
+// source must be content-identical before/after builder changes. Hashes captured at
+// remediation start (builder code at f45c285 building from 5677a10); recomputed here
+// with current builder code over path+content. Any drift = stop and investigate.
+const BASELINE_5677_HASHES = {
+  claude: '05d279969554ee9c7c70f784c0a4146a47f9f4ae6130c38353cc46848b5dee10',
+  codex: 'cc84a29a0d5fb2bd002504e874388a52f8273458f91f81ce5aa93ed79ca319a5',
+  copilot: 'ff385ee23f6f7a48776a6a149091c78965d12efc7b4a01ad8200bfe3597fd194',
+  devin: '6f1b7f0d0d3adc6abf75d1eb675186cf9c3166d3664352b3c05a4338289dfeb8',
+};
+test('existing hosts: trees built from 5677a10 are byte-identical to the captured baseline', () => {
+  const crypto = require('node:crypto');
+  const hash = (files) => { const h = crypto.createHash('sha256'); for (const [p, f] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) { h.update(p + '\0'); h.update(f.buf); h.update('\0'); } return h.digest('hex'); };
+  for (const [host, expected] of Object.entries(BASELINE_5677_HASHES)) {
+    const res = buildTree({ cwd: REPO, source: '5677a10', host });
+    assert.deepStrictEqual(res.findings, [], host);
+    assert.strictEqual(hash(res.files), expected, `${host} tree drifted from the 5677a10 baseline`);
+  }
 });
 
 test('synthetic repo through the real opencode host.json: layout + conversion + guards', () => {
@@ -446,6 +486,12 @@ test('synthetic repo through the real opencode host.json: layout + conversion + 
   write(dir, 'agents/w-executor.md', '---\nname: w-executor\ndescription: Works.\ntools: Bash, Read\n---\nRun {{SESSION}} with ${CLAUDE_PLUGIN_ROOT}/skills/run-it/scripts/run.js\n');
   write(dir, 'commands/go.md', '---\ndescription: Go. Usage: /go\n---\nGo with $ARGUMENTS via ${CLAUDE_PLUGIN_ROOT}/skills/run-it\n');
   write(dir, 'scripts/lib/s.js', "path.join(pluginRoot, 'skills', 'run-it')\n");
+  write(dir, 'templates/config/project.json', '{}\n');
+  write(dir, 'test/README.md', 'samples\n');
+  write(dir, 'references/r.md', 'refs\n');
+  write(dir, 'docs/d.md', 'docs\n');
+  write(dir, '.env.example', 'KEY=\n');
+  write(dir, 'settings.example.json', '{}\n');
   const realHost = JSON.parse(fs.readFileSync(path.join(REPO, 'hosts', 'opencode', 'host.json'), 'utf8'));
   write(dir, 'hosts/opencode/host.json', JSON.stringify(realHost));
   commitAll(dir, 'init');
@@ -453,16 +499,19 @@ test('synthetic repo through the real opencode host.json: layout + conversion + 
   assert.deepStrictEqual(res.findings, [], JSON.stringify(res.findings));
   const paths = [...res.files.keys()].sort();
   assert.deepStrictEqual(paths.filter((p) => !p.startsWith('hosts/')), [
-    '.claude-plugin/plugin.json', '.opencode/agents/w-executor.md', '.opencode/commands/go.md',
-    '.opencode/skills/run-it/SKILL.md', '.opencode/skills/run-it/scripts/run.js', 'scripts/lib/s.js',
-  ]);
+    '.env.example', '.opencode/.claude-plugin/plugin.json', '.opencode/.env.example',
+    '.opencode/agents/w-executor.md', '.opencode/commands/go.md', '.opencode/docs/d.md',
+    '.opencode/references/r.md', '.opencode/scripts/lib/s.js', '.opencode/settings.example.json',
+    '.opencode/skills/run-it/SKILL.md', '.opencode/skills/run-it/scripts/run.js',
+    '.opencode/templates/config/project.json', '.opencode/test/README.md',
+  ].filter((p) => p !== '.env.example'));
   const agent = require('./transforms.js').text(res.files.get('.opencode/agents/w-executor.md'));
   assert.match(agent, /mode: subagent/);
   assert.ok(!/^tools:/m.test(agent));
   assert.ok(agent.includes('{{SESSION}}'));
   assert.ok(require('./transforms.js').text(res.files.get('.opencode/skills/run-it/SKILL.md')).includes('<agentex-root>/.opencode/skills/run-it/scripts/run.js'));
   assert.ok(require('./transforms.js').text(res.files.get('.opencode/commands/go.md')).includes('$ARGUMENTS'));
-  assert.ok(require('./transforms.js').text(res.files.get('scripts/lib/s.js')).includes("path.join(pluginRoot, '.opencode', 'skills', 'run-it')"));
+  assert.ok(require('./transforms.js').text(res.files.get('.opencode/scripts/lib/s.js')).includes("path.join(pluginRoot, 'skills', 'run-it')"), 'topology preserved: original join is correct under .opencode/');
 });
 
 console.log(failures.length ? `\n${failures.length} FAILED, ${passed} passed` : `\n${passed} passed`);

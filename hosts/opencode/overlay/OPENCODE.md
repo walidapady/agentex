@@ -3,33 +3,70 @@
 This branch is generated from `main` by `scripts/hosts/build_host.js`
 (`hosts/opencode/host.json`). Do not edit it by hand — change `main` instead.
 
-## Layout (single authoritative discovery source)
+> **Status: not yet published.** The OpenCode host is uncertified
+> (`publish: false` in `hosts/opencode/host.json`): this branch is built and
+> guarded in CI but not pushed until the Phase 1 remediation certification
+> gates pass. Use a local build of `main` in the meantime.
+
+## Installation (the one supported method)
+
+Copy or symlink this branch's **`.opencode/` directory alone** into the project
+under test (or into a global OpenCode config directory). The tree is
+self-contained — runtime scripts, templates, sample specs, references, docs,
+and the plugin manifest all live under `.opencode/`:
 
 ```text
 .opencode/
 ├── skills/      17 skills (SKILL.md + references/ + scripts/ + templates/)
 ├── agents/      qa-executor, api-executor, mobile-qa-executor (OpenCode V2 frontmatter)
-└── commands/    11 slash commands ($ARGUMENTS behaviour unchanged)
-scripts/         deterministic Node runners (scaffold, wizard, secret scan, tracker layer)
+├── commands/    11 slash commands ($ARGUMENTS behaviour unchanged)
+├── scripts/     deterministic Node runners + lib (scaffold, wizard, secret scan, tracker layer)
+├── templates/   project/environment templates      test/   sample suites
+├── references/  tracker board references           docs/   project docs
+└── .claude-plugin/plugin.json   inert manifest (scripts read the version from it)
 ```
 
 OpenCode discovers skills, agents, and commands from `.opencode/` natively.
 Register each skill from **exactly one** source: do not also point a `skills`
 config entry at this tree's skills — config-path sources outrank project
 `.opencode/skills`, so the same skill ID registered twice resolves by source
-order, not by intent.
+order, not by intent. Nothing outside `.opencode/` (this file, `README.md`)
+is part of the install.
 
 ## Behaviour notes
 
 - Bundled-script paths in skill/command/agent text use the literal
-  `<agentex-root>` placeholder. Resolve it to this folder's absolute path
-  before running any script it names.
+  `<agentex-root>` placeholder, meaning the **project root** (the folder
+  containing `.opencode/`). Resolve it to an absolute path before running any
+  script it names; everything it references lives under
+  `<agentex-root>/.opencode/…`.
 - Consolidated user questions use OpenCode's `question` tool.
 - Executors run as native subagents (`mode: subagent`) with least-privilege
-  permissions: they never ask questions, never nest subagents, never edit
-  outside `executions/`, and never read `.env`, key material, or
-  `test/.auth/` saved logins. Project-level permission hardening is a
-  separate, later step — see `docs/configuration.md` on `main`.
+  permissions: they never ask questions, never nest subagents, cannot use the
+  `edit` tool outside `executions/`, and the `read` tool is denied secret
+  material (`.env*`, key files, `.ssh/`, `.aws/`, `.kube/`, saved logins).
+  **Shell execution is not sandboxed by these rules** — a shell command can
+  read files the `read` tool denies; the deterministic runners resolve
+  secrets from the environment themselves, by design. Project-level
+  deny-by-default permission hardening is a later phase; treat executor
+  sessions accordingly.
+
+## Known limitations (Phase 2 scope — not yet supported on OpenCode)
+
+- `/init-test` still writes Claude-era project files: the executions guidance
+  bullet goes to `CLAUDE.md` (OpenCode projects use `AGENTS.md`), and the
+  permissions reminder points at `.claude/settings.json` /
+  `settings.example.json` (Claude Code format, inert here). Scaffolding
+  *mechanics* (samples, config, `.env`, gitignore entries) work from the
+  self-contained tree; the OpenCode-native equivalents are Phase 2.
+- `ci_gate.js` (in `skills/test-execution/scripts/`) loads and preflights on
+  OpenCode, but its headless-session spawn is Claude-specific
+  (`claude --bare …`) and unsupported here until the Phase 2 spawn replacement.
+- `self_update.js` and the optional pre-commit secret-scan hook assume a
+  Claude marketplace/cache install. The scanner itself
+  (`.opencode/scripts/secret_scan.js`) works when run manually; the hook's
+  plugin discovery does not find an OpenCode install and fails open with a
+  loud line (by its documented design) until Phase 2.
 
 ## Prerequisites
 

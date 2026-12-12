@@ -72,7 +72,38 @@ function manifest(files, params) {
     .map((k) => ({ path: params.path, message: `manifest has no "${k}"` }));
 }
 
-const GUARDS = { skills, forbiddenText, forbiddenPaths, maxFiles, manifest };
+// Static relative-reference resolution: every require() whose argument is a literal
+// relative path or a literal path.join/resolve(__dirname, …) must resolve to a file in
+// the tree (exact, +.js, or /index.js). This is the guard class whose absence let the
+// OpenCode moveDirs break 28 references while text guards stayed green. Dynamic
+// arguments (variables, computed joins) are skipped by design — generated_tree.test.js
+// covers those paths by execution. params: {} (paths scope not needed; all .js checked).
+function relativeRefs(files) {
+  const out = [];
+  const has = (p) => files.has(p) || files.has(p + '.js') || files.has(p + '/index.js');
+  const resolveRel = (dir, args) => {
+    const parts = dir ? dir.split('/').filter(Boolean) : [];
+    for (const a of args) { if (a === '..') parts.pop(); else if (a !== '.' && a !== '') parts.push(a); }
+    return parts.join('/');
+  };
+  for (const [p, file] of files) {
+    if (!p.endsWith('.js') || !T.isText(file)) continue;
+    const text = T.text(file);
+    const dir = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+    const check = (expr, args) => {
+      const tgt = resolveRel(dir, args);
+      if (tgt && !has(tgt)) out.push({ path: p, message: `unresolved reference ${expr.replace(/\s+/g, ' ').slice(0, 120)} => ${tgt}` });
+    };
+    let m;
+    const reJoin = /require\(\s*path\.(?:join|resolve)\(\s*__dirname((?:\s*,\s*(?:"[^"]*"|'[^']*'))*)\s*\)/g;
+    while ((m = reJoin.exec(text))) check(m[0], [...m[1].matchAll(/"([^"]*)"|'([^']*)'/g)].map((x) => x[1] ?? x[2]));
+    const reLit = /require\(\s*(["'])(\.\.?\/[^"']*)\1\s*\)/g;
+    while ((m = reLit.exec(text))) check(m[0], m[2].split('/'));
+  }
+  return out;
+}
+
+const GUARDS = { skills, forbiddenText, forbiddenPaths, maxFiles, manifest, relativeRefs };
 
 function runGuards(files, config) {
   const findings = [];

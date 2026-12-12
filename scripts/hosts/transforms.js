@@ -293,7 +293,21 @@ function relocateRefs(files, params) {
   }
 }
 
-const TRANSFORMS = { manifest, pluginRoot, commandsToSkills, invocations, moveAgents, askUser, preamble, agentFrontmatter, moveDirs, relocateRefs };
+// Move individual files to a new path (params.pairs: [[from, to], ...]). The file-level
+// sibling of moveDirs for root files a self-contained layout must relocate (e.g.
+// .env.example under .opencode/). Throws on a missing source or a colliding target.
+function moveFiles(files, params) {
+  const pairs = params.pairs || [];
+  if (!pairs.length) throw new Error('moveFiles: pairs required');
+  for (const [from, to] of pairs) {
+    if (!files.has(from)) throw new Error(`moveFiles: ${from} not found`);
+    if (files.has(to)) throw new Error(`moveFiles: ${to} already exists`);
+    files.set(to, files.get(from));
+    files.delete(from);
+  }
+}
+
+const TRANSFORMS = { manifest, pluginRoot, commandsToSkills, invocations, moveAgents, askUser, preamble, agentFrontmatter, moveDirs, relocateRefs, moveFiles };
 
 function applyTransforms(files, list, ctx) {
   for (const entry of list || []) {

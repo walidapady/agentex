@@ -93,5 +93,29 @@ test('an unknown guard is a configuration error, not a pass', () => {
   assert.throws(() => runGuards(new Map(), { nope: true }), /unknown guard: nope/);
 });
 
+test('relativeRefs: literal requires and __dirname joins must resolve inside the tree', () => {
+  const files = tree({
+    'scripts/lib/a.js': 'module.exports = 1;',
+    'scripts/lib/b.js': "const a = require('./a.js'); const c = require(path.join(__dirname, '..', 'lib', 'a.js'));",
+    'skills/x/scripts/run.js': "const pc = require(path.join(__dirname, '..', '..', '..', 'scripts', 'lib', 'a.js'));",
+  });
+  assert.deepStrictEqual(messages(runGuards(files, { relativeRefs: {} })), []);
+  const broken = tree({
+    'skills/x/scripts/run.js': "const pc = require(path.join(__dirname, '..', '..', '..', 'scripts', 'lib', 'a.js'));",
+    'scripts/lib/scan.js': "require('../../skills/x/scripts/ci.js');",
+  });
+  const msgs = messages(runGuards(broken, { relativeRefs: {} }));
+  assert.strictEqual(msgs.length, 2, JSON.stringify(msgs));
+  assert.match(msgs[0], /relativeRefs:skills\/x\/scripts\/run\.js:unresolved reference/);
+  assert.match(msgs[1], /relativeRefs:scripts\/lib\/scan\.js:unresolved reference/);
+});
+
+test('relativeRefs: dynamic requires are skipped (execution tests cover them), bare specifiers ignored', () => {
+  const files = tree({
+    'a.js': "const fs = require('node:fs'); const m = require(name); const n = require(path.join(LIB, 'x.js'));",
+  });
+  assert.deepStrictEqual(messages(runGuards(files, { relativeRefs: {} })), []);
+});
+
 console.log(failures.length ? `\n${failures.length} FAILED, ${passed} passed` : `\n${passed} passed`);
 process.exitCode = failures.length ? 1 : 0;
