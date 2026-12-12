@@ -450,6 +450,64 @@ test('this repo, opencode: native .opencode layout, converted agents, no Claude 
   assert.match(b.read('.opencode/agents/api-executor.md'), /resource: "az \*"/, 'executors never run az directly');
 });
 
+// Permission-glob helpers shared by the HEAD-based regression test and the synthetic
+// working-tree test. Observed OpenCode semantics (Tier 2 live probes): a `**/` segment
+// matches ONE OR MORE path segments — `**/.env` denied `sub/.env` but NOT root `.env`;
+// every sensitive-file deny therefore needs a bare root counterpart (in host.json).
+const permGlobMatch = (pattern, p) => {
+  const pp = pattern.split('/'); const sp = p.split('/');
+  const seg = (pat, str) => new RegExp('^' + pat.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*') + '$').test(str);
+  const rec = (pi, si) => {
+    if (pi === pp.length) return si === sp.length;
+    if (pp[pi] === '**') { for (let k = si + 1; k <= sp.length; k++) { if (rec(pi + 1, k)) return true; } return false; }
+    return si < sp.length && seg(pp[pi], sp[si]) && rec(pi + 1, si + 1);
+  };
+  return rec(0, 0);
+};
+const parseAgentPerms = (text) => {
+  const perms = []; let cur = null;
+  for (const line of text.split('\n')) {
+    const a = line.match(/^\s+-\s+action:\s*(\S+)\s*$/);
+    if (a) { cur = { action: a[1] }; perms.push(cur); continue; }
+    const r = line.match(/^\s+resource:\s*"?([^"\n]+)"?\s*$/); if (cur && r) cur.resource = r[1];
+    const e = line.match(/^\s+effect:\s*(\S+)\s*$/); if (cur && e) cur.effect = e[1];
+  }
+  return perms.filter((p) => p.resource && p.effect);
+};
+// Base policy captured live from the Tier 0 registry payload (first rules).
+const BASE_PERMS = [
+  { action: '*', resource: '*', effect: 'allow' },
+  { action: 'read', resource: '*.env', effect: 'ask' },
+  { action: 'read', resource: '*.env.*', effect: 'ask' },
+  { action: 'read', resource: '*.env.example', effect: 'allow' },
+];
+// Last-match-wins over base + generated agent rules (agent rules append after base).
+function permDecision(perms, p) {
+  let d = 'allow';
+  for (const r of [...BASE_PERMS, ...perms]) {
+    if ((r.action === 'read' || r.action === '*') && permGlobMatch(r.resource, p)) d = r.effect;
+  }
+  return d;
+}
+
+test('this repo, opencode: root-level sensitive reads are denied (glob regression, live-confirmed defect)', () => {
+  // NOTE(commit-first): repoBuild() builds from committed HEAD, so this test only goes
+  // green once the host.json root-pattern fix itself is committed. The synthetic
+  // working-tree test below validates the uncommitted config immediately.
+  const b = repoBuild('opencode');
+  const denied = ['.env', '.env.local', 'sub/.env', 'sub/.env.local', 'private.pem', 'sub/private.pem',
+    'server.key', 'sub/server.key', 'cert.pfx', 'key.p12', 'sub/key.p12',
+    'id_ed25519', 'sub/id_ed25519', 'id_rsa', 'id_ecdsa', 'id_dsa',
+    '.npmrc', 'sub/.npmrc', '.netrc', 'credentials', 'credentials.json', 'sub/credentials.json',
+    '.ssh/config', 'sub/.ssh/config'];
+  const allowed = ['README.md', 'src/app.js', 'config/project.json', 'test/spec.md'];
+  for (const agent of ['qa-executor', 'api-executor', 'mobile-qa-executor']) {
+    const perms = parseAgentPerms(b.read(`.opencode/agents/${agent}.md`));
+    for (const p of denied) assert.strictEqual(permDecision(perms, p), 'deny', `${agent}: ${p} must be denied (base ask/allow must not win)`);
+    for (const p of allowed) assert.strictEqual(permDecision(perms, p), 'allow', `${agent}: ${p} must stay allowed`);
+  }
+});
+
 test('this repo, opencode: generation is deterministic (same source → same tree)', () => {
   const a = buildHostCommit({ cwd: REPO, source: 'HEAD', host: 'opencode' });
   const c = buildHostCommit({ cwd: REPO, source: 'HEAD', host: 'opencode' });
@@ -484,6 +542,9 @@ test('synthetic repo through the real opencode host.json: layout + conversion + 
   write(dir, 'skills/run-it/SKILL.md', '---\nname: run-it\ndescription: Runs it.\n---\nnode ${CLAUDE_PLUGIN_ROOT}/skills/run-it/scripts/run.js\n');
   write(dir, 'skills/run-it/scripts/run.js', '// x\n');
   write(dir, 'agents/w-executor.md', '---\nname: w-executor\ndescription: Works.\ntools: Bash, Read\n---\nRun {{SESSION}} with ${CLAUDE_PLUGIN_ROOT}/skills/run-it/scripts/run.js\n');
+  for (const n of ['qa-executor', 'api-executor', 'mobile-qa-executor']) {
+    write(dir, `agents/${n}.md`, `---\nname: ${n}\ndescription: Exec.\ntools: Bash, Read\n---\nRun {{SESSION}}\n`);
+  }
   write(dir, 'commands/go.md', '---\ndescription: Go. Usage: /go\n---\nGo with $ARGUMENTS via ${CLAUDE_PLUGIN_ROOT}/skills/run-it\n');
   write(dir, 'scripts/lib/s.js', "path.join(pluginRoot, 'skills', 'run-it')\n");
   write(dir, 'templates/config/project.json', '{}\n');
@@ -500,6 +561,7 @@ test('synthetic repo through the real opencode host.json: layout + conversion + 
   const paths = [...res.files.keys()].sort();
   assert.deepStrictEqual(paths.filter((p) => !p.startsWith('hosts/')), [
     '.env.example', '.opencode/.claude-plugin/plugin.json', '.opencode/.env.example',
+    '.opencode/agents/api-executor.md', '.opencode/agents/mobile-qa-executor.md', '.opencode/agents/qa-executor.md',
     '.opencode/agents/w-executor.md', '.opencode/commands/go.md', '.opencode/docs/d.md',
     '.opencode/references/r.md', '.opencode/scripts/lib/s.js', '.opencode/settings.example.json',
     '.opencode/skills/run-it/SKILL.md', '.opencode/skills/run-it/scripts/run.js',
@@ -512,6 +574,20 @@ test('synthetic repo through the real opencode host.json: layout + conversion + 
   assert.ok(require('./transforms.js').text(res.files.get('.opencode/skills/run-it/SKILL.md')).includes('<agentex-root>/.opencode/skills/run-it/scripts/run.js'));
   assert.ok(require('./transforms.js').text(res.files.get('.opencode/commands/go.md')).includes('$ARGUMENTS'));
   assert.ok(require('./transforms.js').text(res.files.get('.opencode/scripts/lib/s.js')).includes("path.join(pluginRoot, 'skills', 'run-it')"), 'topology preserved: original join is correct under .opencode/');
+  // Working-tree permission validation: realHost above was loaded from the actual
+  // working-tree host.json, so these assertions see uncommitted config immediately
+  // (unlike repoBuild's HEAD-based tests). Generated via the real agentFrontmatter.
+  const deniedPaths = ['.env', '.env.local', 'sub/.env', 'sub/.env.local', 'private.pem', 'sub/private.pem',
+    'server.key', 'cert.pfx', 'key.p12', 'id_ed25519', 'sub/id_ed25519', 'id_rsa', 'id_ecdsa', 'id_dsa',
+    '.npmrc', 'sub/.npmrc', '.netrc', 'credentials', 'credentials.json', 'sub/credentials.json', '.ssh/config', 'sub/.ssh/config'];
+  for (const n of ['qa-executor', 'api-executor', 'mobile-qa-executor']) {
+    const perms = parseAgentPerms(require('./transforms.js').text(res.files.get(`.opencode/agents/${n}.md`)));
+    assert.ok(perms.length > 40, `${n}: generated permissions unexpectedly few (${perms.length})`);
+    for (const p of deniedPaths) assert.strictEqual(permDecision(perms, p), 'deny', `${n}: ${p} must be denied in working-tree config`);
+    for (const p of ['README.md', 'src/app.js', 'config/project.json', 'test/spec.md']) {
+      assert.strictEqual(permDecision(perms, p), 'allow', `${n}: ${p} must stay allowed`);
+    }
+  }
 });
 
 console.log(failures.length ? `\n${failures.length} FAILED, ${passed} passed` : `\n${passed} passed`);
