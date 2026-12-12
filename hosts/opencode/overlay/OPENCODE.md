@@ -8,12 +8,37 @@ This branch is generated from `main` by `scripts/hosts/build_host.js`
 > guarded in CI but not pushed until the Phase 1 remediation certification
 > gates pass. Use a local build of `main` in the meantime.
 
-## Installation (the one supported method)
+## Installation
 
-Copy or symlink this branch's **`.opencode/` directory alone** into the project
-under test (or into a global OpenCode config directory). The tree is
-self-contained — runtime scripts, templates, sample specs, references, docs,
-and the plugin manifest all live under `.opencode/`:
+**Preferred: export from a local AgenTeX checkout.** From the checkout root,
+point the host builder at the (already existing) project under test:
+
+```bash
+node scripts/hosts/build_host.js --host opencode --export <project-dir>
+# preview only — classify and report, write nothing:
+node scripts/hosts/build_host.js --host opencode --export <project-dir> --dry-run
+```
+
+This writes **only** the generated `.opencode/` subtree into `<project-dir>` —
+no manual copying, no global OpenCode configuration touched, no commit made.
+It is idempotent and safe to re-run (re-running is how a project updates):
+identical files are skipped, differing generated files are overwritten and
+reported as `updated`, files under `.opencode/` that AgenTeX did not generate
+(your own skills, agents, commands, `opencode.jsonc`) are preserved untouched
+and reported as `preserved`, and nothing is ever deleted. If any destination
+conflicts (e.g. a directory or symlink sits where a generated file belongs),
+the export refuses before writing anything.
+
+The export builds from the checkout's committed `HEAD` by default — the same
+source the branch builder publishes — so uncommitted working-tree changes are
+not included; pass `--source <ref>` to export a specific commit instead.
+(`publish: false` still applies to the generated *branch*; `--export` is a
+local materialisation of the same guarded tree and does not publish anything.)
+
+**Fallback:** copy or symlink this branch's **`.opencode/` directory alone**
+into the project under test. The tree is self-contained — runtime scripts,
+templates, sample specs, references, docs, and the plugin manifest all live
+under `.opencode/`:
 
 ```text
 .opencode/

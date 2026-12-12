@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { buildTree, buildHostCommit, COMMON_EXCLUDES } = require('./build_host.js');
+const { buildTree, buildHostCommit, exportTree, COMMON_EXCLUDES } = require('./build_host.js');
 const { matcher } = require('./transforms.js');
 
 const SCRIPT = path.join(__dirname, 'build_host.js');
@@ -587,6 +587,271 @@ test('synthetic repo through the real opencode host.json: layout + conversion + 
     for (const p of ['README.md', 'src/app.js', 'config/project.json', 'test/spec.md']) {
       assert.strictEqual(permDecision(perms, p), 'allow', `${n}: ${p} must stay allowed`);
     }
+  }
+});
+
+// ── exportTree / --export (OpenCode only): materialise the generated .opencode/ subtree ──
+// A committed synthetic repo shaped like the plugin, through the real opencode host.json.
+function opencodeFixture({ breakGuards = false } = {}) {
+  const dir = tmp('agentex-export-src-');
+  git(dir, 'init', '-q', '-b', 'main');
+  write(dir, '.claude-plugin/plugin.json', '{"name":"agentex","version":"1.0.0","description":"d","license":"MIT"}\n');
+  write(dir, 'README.md', 'root readme - never exported\n');
+  write(dir, 'skills/run-it/SKILL.md', `---\nname: ${breakGuards ? 'other-name' : 'run-it'}\ndescription: Runs it.\n---\nnode \${CLAUDE_PLUGIN_ROOT}/skills/run-it/scripts/run.js\n`);
+  write(dir, 'skills/run-it/scripts/run.js', '// x\n');
+  for (const n of ['qa-executor', 'api-executor', 'mobile-qa-executor']) {
+    write(dir, `agents/${n}.md`, `---\nname: ${n}\ndescription: Exec.\ntools: Bash, Read\n---\nRun {{SESSION}} with \${CLAUDE_PLUGIN_ROOT}/skills/run-it/scripts/run.js\n`);
+  }
+  write(dir, 'commands/go.md', '---\ndescription: Go. Usage: /go\n---\nGo with $ARGUMENTS via ${CLAUDE_PLUGIN_ROOT}/skills/run-it\n');
+  write(dir, 'scripts/lib/s.js', "path.join(pluginRoot, 'skills', 'run-it')\n");
+  write(dir, 'templates/config/project.json', '{}\n');
+  write(dir, 'test/README.md', 'samples\n');
+  write(dir, 'references/r.md', 'refs\n');
+  write(dir, 'docs/d.md', 'docs\n');
+  write(dir, '.env.example', 'KEY=\n');
+  write(dir, 'settings.example.json', '{}\n');
+  const realHost = JSON.parse(fs.readFileSync(path.join(REPO, 'hosts', 'opencode', 'host.json'), 'utf8'));
+  write(dir, 'hosts/opencode/host.json', JSON.stringify(realHost));
+  commitAll(dir, 'init');
+  return dir;
+}
+function listRelFiles(dir, base = dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) listRelFiles(full, base, out);
+    else out.push(path.relative(base, full).split(path.sep).join('/'));
+  }
+  return out.sort();
+}
+const readDest = (target, rel) => fs.readFileSync(path.join(target, ...rel.split('/')), 'utf8');
+
+test('export: fresh export writes only the generated .opencode/ subtree, source untouched', () => {
+  const dir = opencodeFixture();
+  const target = tmp('agentex-export-dest-');
+  const headBefore = git(dir, 'rev-parse', 'HEAD');
+  const statusBefore = git(dir, 'status', '--porcelain');
+  const res = exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target });
+  assert.strictEqual(res.ok, true, JSON.stringify(res));
+  assert.strictEqual(res.dryRun, false);
+  assert.ok(res.files > 0);
+  assert.strictEqual(res.created.length, res.files);
+  assert.deepStrictEqual(res.updated, []);
+  assert.deepStrictEqual(res.unchanged, []);
+  const walked = listRelFiles(target);
+  assert.strictEqual(walked.length, res.files, 'exactly the generated .opencode/ files were written');
+  assert.ok(walked.every((p) => p.startsWith('.opencode/')), `non-.opencode path written: ${walked.find((p) => !p.startsWith('.opencode/'))}`);
+  assert.ok(!walked.includes('OPENCODE.md') && !walked.includes('README.md'), 'branch-root files are not exported');
+  const agent = readDest(target, '.opencode/agents/qa-executor.md');
+  assert.match(agent, /\nmode: subagent\n/);
+  assert.ok(!/^tools:/m.test(agent));
+  const built = buildTree({ cwd: dir, source: 'main', host: 'opencode' });
+  assert.ok(fs.readFileSync(path.join(target, '.opencode/skills/run-it/scripts/run.js'))
+    .equals(built.files.get('.opencode/skills/run-it/scripts/run.js').buf), 'written bytes equal the generated tree');
+  assert.strictEqual(git(dir, 'rev-parse', 'HEAD'), headBefore, 'export made no commit');
+  assert.strictEqual(git(dir, 'status', '--porcelain'), statusBefore, 'export left the source tree untouched');
+});
+
+test('export: re-export is idempotent, updates modified generated files, preserves user files', () => {
+  const dir = opencodeFixture();
+  const target = tmp('agentex-export-dest-');
+  exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target });
+  write(target, '.opencode/opencode.jsonc', '// user config\n');
+  write(target, '.opencode/skills/mine/SKILL.md', '---\nname: mine\ndescription: Mine.\n---\nuser skill\n');
+  write(target, 'src/app.txt', 'user source\n');
+  fs.appendFileSync(path.join(target, '.opencode/commands/go.md'), 'user edit\n');
+  const res = exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target });
+  assert.strictEqual(res.ok, true, JSON.stringify(res));
+  assert.deepStrictEqual(res.created, []);
+  assert.deepStrictEqual(res.updated, ['.opencode/commands/go.md'], 'only the modified generated file is updated');
+  assert.strictEqual(res.unchanged.length, res.files - 1);
+  assert.ok(res.preserved.includes('.opencode/opencode.jsonc'));
+  assert.ok(res.preserved.includes('.opencode/skills/mine/SKILL.md'));
+  assert.strictEqual(readDest(target, '.opencode/opencode.jsonc'), '// user config\n');
+  assert.strictEqual(readDest(target, '.opencode/skills/mine/SKILL.md'), '---\nname: mine\ndescription: Mine.\n---\nuser skill\n');
+  assert.strictEqual(readDest(target, 'src/app.txt'), 'user source\n', 'nothing outside .opencode/ is touched');
+  assert.ok(!readDest(target, '.opencode/commands/go.md').includes('user edit'), 'updated file holds the generated bytes');
+  const again = exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target });
+  assert.deepStrictEqual(again.created, []);
+  assert.deepStrictEqual(again.updated, []);
+  assert.strictEqual(again.unchanged.length, again.files);
+});
+
+test('export: --dry-run classifies without writing', () => {
+  const dir = opencodeFixture();
+  const target = tmp('agentex-export-dest-');
+  const res = exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target, dryRun: true });
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.dryRun, true);
+  assert.strictEqual(res.created.length, res.files);
+  assert.ok(!fs.existsSync(path.join(target, '.opencode')), 'dry run wrote nothing');
+  const cli = runCli(dir, ['--host', 'opencode', '--export', target, '--dry-run']);
+  assert.strictEqual(cli.code, 0, JSON.stringify(cli.out));
+  assert.strictEqual(cli.out.dryRun, true);
+  assert.ok(!fs.existsSync(path.join(target, '.opencode')), 'CLI dry run wrote nothing');
+});
+
+test('export: a conflict aborts before the first write', () => {
+  const dir = opencodeFixture();
+  const target = tmp('agentex-export-dest-');
+  write(target, '.opencode/commands/go.md/keep.txt', 'blocking directory\n');
+  const res = exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target });
+  assert.strictEqual(res.ok, false);
+  assert.deepStrictEqual(res.conflicts.map((c) => c.path), ['.opencode/commands/go.md']);
+  assert.match(res.conflicts[0].reason, /not a regular file/);
+  assert.ok(!fs.existsSync(path.join(target, '.opencode/skills/run-it/SKILL.md')), 'nothing else was written');
+  assert.strictEqual(readDest(target, '.opencode/commands/go.md/keep.txt'), 'blocking directory\n', 'the blocking file is untouched');
+  // A symlinked destination is likewise refused (environment may not permit creating one — then skip).
+  const target2 = tmp('agentex-export-dest-');
+  let linked = false;
+  try {
+    fs.mkdirSync(path.join(target2, '.opencode/skills/run-it/scripts'), { recursive: true });
+    write(target2, 'elsewhere.txt', 'x\n');
+    fs.symlinkSync(path.join(target2, 'elsewhere.txt'), path.join(target2, '.opencode/skills/run-it/scripts/run.js'));
+    linked = true;
+  } catch { /* no symlink privilege on this host */ }
+  if (linked) {
+    const res2 = exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target2 });
+    assert.strictEqual(res2.ok, false);
+    assert.ok(res2.conflicts.some((c) => c.path === '.opencode/skills/run-it/scripts/run.js' && /symlink/.test(c.reason)), JSON.stringify(res2.conflicts));
+    assert.ok(!fs.existsSync(path.join(target2, '.opencode/commands/go.md')), 'nothing else was written');
+  }
+});
+
+test('export: guard findings abort with nothing written', () => {
+  const dir = opencodeFixture({ breakGuards: true });
+  const target = tmp('agentex-export-dest-');
+  const res = exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target });
+  assert.strictEqual(res.ok, false);
+  assert.ok(res.findings.length > 0, 'the mismatched skill name fails the nameMatchesFolder guard');
+  assert.ok(!fs.existsSync(path.join(target, '.opencode')), 'nothing was written');
+});
+
+test('export CLI: incompatible arguments and unsafe targets are refused (exit 2)', () => {
+  const dir = opencodeFixture();
+  const target = tmp('agentex-export-dest-');
+  const push = runCli(dir, ['--host', 'opencode', '--export', target, '--push', 'origin']);
+  assert.strictEqual(push.code, 2);
+  assert.match(push.out.reason, /cannot be combined with --push/);
+  const wrongHost = runCli(dir, ['--host', 'claude', '--export', target]);
+  assert.strictEqual(wrongHost.code, 2);
+  assert.match(wrongHost.out.reason, /only for --host opencode/);
+  const missing = runCli(dir, ['--host', 'opencode', '--export', path.join(os.tmpdir(), 'agentex-no-such-export-target-xyz')]);
+  assert.strictEqual(missing.code, 2);
+  assert.match(missing.out.reason, /does not exist/);
+  const inside = runCli(dir, ['--host', 'opencode', '--export', dir]);
+  assert.strictEqual(inside.code, 2);
+  assert.match(inside.out.reason, /outside the AgenTeX source repository/);
+  const dryAlone = runCli(dir, ['--host', 'opencode', '--dry-run']);
+  assert.strictEqual(dryAlone.code, 2);
+  assert.match(dryAlone.out.reason, /requires --export/);
+  const ok = runCli(dir, ['--host', 'opencode', '--export', target]);
+  assert.strictEqual(ok.code, 0, JSON.stringify(ok.out));
+  assert.strictEqual(ok.out.ok, true);
+  assert.ok(ok.out.files > 0);
+  assert.strictEqual(ok.out.exportedTo, path.resolve(target));
+});
+
+test('export: real repo HEAD tree has 17 skills, 11 commands, 3 agents under .opencode/', () => {
+  const target = tmp('agentex-export-real-');
+  const headBefore = git(REPO, 'rev-parse', 'HEAD');
+  const statusBefore = git(REPO, 'status', '--porcelain');
+  const res = exportTree({ cwd: REPO, source: 'HEAD', host: 'opencode', dir: target });
+  assert.strictEqual(res.ok, true, JSON.stringify(res.findings || res.conflicts));
+  const walked = listRelFiles(target);
+  assert.strictEqual(walked.length, res.files);
+  assert.ok(walked.every((p) => p.startsWith('.opencode/')));
+  assert.ok(!walked.includes('OPENCODE.md'));
+  assert.strictEqual(walked.filter((p) => /^\.opencode\/skills\/[^/]+\/SKILL\.md$/.test(p)).length, 17, '17 skills');
+  assert.strictEqual(walked.filter((p) => /^\.opencode\/commands\/[^/]+\.md$/.test(p)).length, 11, '11 commands');
+  assert.deepStrictEqual(
+    walked.filter((p) => /^\.opencode\/agents\/[^/]+\.md$/.test(p)).map((p) => path.basename(p)).sort(),
+    ['api-executor.md', 'mobile-qa-executor.md', 'qa-executor.md'], '3 agents');
+  assert.strictEqual(git(REPO, 'rev-parse', 'HEAD'), headBefore);
+  assert.strictEqual(git(REPO, 'status', '--porcelain'), statusBefore, 'real source repo untouched by export');
+});
+
+// ── export remediation: intermediate path components, realpath containment, refusal branches ──
+function makeDirLink(src, dst) {
+  for (const type of ['junction', 'dir', undefined]) {
+    try { fs.symlinkSync(src, dst, type); return true; } catch {
+      try { fs.rmSync(dst, { force: true, recursive: true }); } catch { /* retry next form */ }
+    }
+  }
+  return false;
+}
+
+test('export: intermediate symlink/junction and ancestor-file conflicts abort before any write', () => {
+  const dir = opencodeFixture();
+  // Intermediate junction: .opencode/skills -> outside the project. Writes must not follow it.
+  const target = tmp('agentex-export-dest-');
+  const elsewhere = tmp('agentex-export-elsewhere-');
+  fs.mkdirSync(path.join(target, '.opencode'), { recursive: true });
+  if (makeDirLink(elsewhere, path.join(target, '.opencode', 'skills'))) {
+    const res = exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target });
+    assert.strictEqual(res.ok, false, JSON.stringify(res.conflicts));
+    assert.ok(res.conflicts.some((c) => c.path === '.opencode/skills' && /intermediate path is a symlink/.test(c.reason)), JSON.stringify(res.conflicts));
+    assert.deepStrictEqual(listRelFiles(elsewhere), [], 'nothing was written through the junction');
+    assert.ok(!fs.existsSync(path.join(target, '.opencode/agents/qa-executor.md')), 'nothing else was written either');
+    assert.ok(!fs.existsSync(path.join(target, '.opencode/commands/go.md')));
+  }
+  // Intermediate regular file: .opencode/skills is a file (would ENOTDIR mid-write without preflight).
+  const target2 = tmp('agentex-export-dest-');
+  write(target2, '.opencode/skills', 'not a directory\n');
+  const res2 = exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target2 });
+  assert.strictEqual(res2.ok, false, JSON.stringify(res2.conflicts));
+  assert.ok(res2.conflicts.some((c) => c.path === '.opencode/skills' && /not a directory/.test(c.reason)), JSON.stringify(res2.conflicts));
+  assert.deepStrictEqual(listRelFiles(target2), ['.opencode/skills'], 'preflight caught it: no partial export');
+  assert.strictEqual(readDest(target2, '.opencode/skills'), 'not a directory\n');
+});
+
+test('export: a target junction resolving inside the source repository is refused', () => {
+  const dir = opencodeFixture();
+  const linkParent = tmp('agentex-export-link-');
+  const linkPath = path.join(linkParent, 'proj-link');
+  if (makeDirLink(dir, linkPath)) {
+    assert.throws(
+      () => exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: linkPath }),
+      /outside the AgenTeX source repository/);
+    assert.ok(!fs.existsSync(path.join(dir, '.opencode')), 'nothing was written into the source repo');
+  }
+});
+
+test('export: an inside-repo directory named "..foo" is refused (containment prefix edge)', () => {
+  const dir = opencodeFixture();
+  const inside = path.join(dir, '..foo');
+  fs.mkdirSync(inside, { recursive: true });
+  assert.throws(
+    () => exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: inside }),
+    /outside the AgenTeX source repository/);
+  assert.ok(!fs.existsSync(path.join(inside, '.opencode')), 'no .opencode/ was created');
+  assert.deepStrictEqual(listRelFiles(inside), []);
+});
+
+test('export: target-file, .opencode-file and .opencode-symlink refusals write nothing', () => {
+  const dir = opencodeFixture();
+  // Target path is an existing regular file.
+  const holder = tmp('agentex-export-dest-');
+  write(holder, 'afile', 'x\n');
+  assert.throws(
+    () => exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: path.join(holder, 'afile') }),
+    /not a directory/);
+  assert.deepStrictEqual(listRelFiles(holder), ['afile']);
+  // .opencode already exists as a regular file.
+  const target = tmp('agentex-export-dest-');
+  write(target, '.opencode', 'not a directory\n');
+  assert.throws(
+    () => exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target }),
+    /exists and is not a directory/);
+  assert.strictEqual(readDest(target, '.opencode'), 'not a directory\n');
+  assert.deepStrictEqual(listRelFiles(target), ['.opencode']);
+  // .opencode root is a symlink/junction.
+  const target2 = tmp('agentex-export-dest-');
+  const elsewhere = tmp('agentex-export-elsewhere-');
+  if (makeDirLink(elsewhere, path.join(target2, '.opencode'))) {
+    assert.throws(
+      () => exportTree({ cwd: dir, source: 'main', host: 'opencode', dir: target2 }),
+      /symlink, refusing/);
+    assert.deepStrictEqual(listRelFiles(elsewhere), [], 'nothing was written through the .opencode link');
   }
 });
 

@@ -24,12 +24,20 @@
 //
 // Usage: node scripts/hosts/build_host.js --host <name> [--source <ref>] [--parent <ref>]
 //          [--push <remote>] [--list]
+//        node scripts/hosts/build_host.js --host opencode [--source <ref>]
+//          --export <project-dir> [--dry-run]
 //   --source  the commit to build (default HEAD)
 //   --parent  the target's current head (default <remote>/<target branch>, when it exists)
 //   --push    publish the commit (and tag) to <remote>; omit for a dry run
 //   --list    also print the built tree's paths, one per line, after the JSON line
+//   --export  write ONLY the generated .opencode/ subtree into an existing project
+//             directory (OpenCode installs; idempotent, user files preserved,
+//             nothing deleted, no commit made). OpenCode host only.
+//   --dry-run with --export: classify and report, write nothing
 // Output: one JSON line {ok, host, target, changed, commit, files, source, version,
-// pushed, tagged, findings}. Exit 0 ok · 1 guard findings (nothing pushed) · 2 refused:
+// pushed, tagged, findings} (build mode) or {ok, host, target, exportedTo, source,
+// version, files, created, updated, unchanged, preserved, dryRun} (export mode).
+// Exit 0 ok · 1 guard findings/conflicts (nothing pushed or written) · 2 refused:
 // usage, config, a transform that cannot convert, an unsafe target, or a git failure.
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -182,18 +190,153 @@ function buildHostCommit({ cwd = process.cwd(), source = 'HEAD', host, parent = 
   return { ok: true, ...base, ...res, newVersion, config: built.config };
 }
 
+// Export — materialise ONLY the generated .opencode/ subtree of the opencode host into an
+// existing project directory, so OpenCode discovers AgenTeX there with no manual copying.
+// Reuses buildTree() verbatim (same pipeline, same guards) and writes plain files: the
+// generated tree is self-contained under .opencode/, so no symlink/junction is needed.
+// Safety contract: every destination is validated and classified BEFORE the first write;
+// any conflict (a destination or intermediate component that is a directory/symlink/not a
+// directory, a generated symlink entry, or a path escaping .opencode/) aborts with nothing
+// written. Existing files are never deleted;
+// files under <project>/.opencode/ that AgenTeX did not generate are preserved untouched
+// and reported. Re-exporting is the update mechanism: identical files are skipped,
+// differing generated files are overwritten and reported as updated. No git commit is made.
+function exportTree({ cwd = process.cwd(), source = 'HEAD', host, dir, dryRun = false } = {}) {
+  if (host !== 'opencode') throw new Error(`--export is supported only for --host opencode (got "${host}")`);
+  if (!dir) throw new Error('--export <project-dir> is required');
+  const sourceSha = resolveCommit(cwd, source);
+  if (!sourceSha) throw new Error(`unknown --source ref: ${source}`);
+  const target = path.resolve(cwd, dir);
+  let stat;
+  try { stat = fs.statSync(target); } catch { throw new Error(`export target does not exist: ${target}`); }
+  if (!stat.isDirectory()) throw new Error(`export target is not a directory: ${target}`);
+  // Resolve junctions/symlinks before the containment check: a lexical path outside the
+  // repo can still land inside it through a linked target directory.
+  const targetReal = fs.realpathSync(target);
+  // Never export into the source checkout itself (aborts before anything is read beyond git plumbing).
+  const eq = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  const repoRoot = fs.realpathSync(path.resolve(gitText(cwd, ['rev-parse', '--show-toplevel'])));
+  const relToRepo = path.relative(repoRoot, targetReal);
+  if (eq(targetReal, repoRoot) || (relToRepo && relToRepo !== '..' && !relToRepo.startsWith('..' + path.sep) && !path.isAbsolute(relToRepo))) {
+    throw new Error(`export target must be outside the AgenTeX source repository: ${target}`);
+  }
+  const ocRoot = path.join(targetReal, '.opencode');
+  let ocStat = null;
+  try { ocStat = fs.lstatSync(ocRoot); } catch { /* absent: fresh export */ }
+  if (ocStat && ocStat.isSymbolicLink()) throw new Error(`export target .opencode is a symlink, refusing: ${ocRoot}`);
+  if (ocStat && !ocStat.isDirectory()) throw new Error(`export target .opencode exists and is not a directory: ${ocRoot}`);
+
+  const built = buildTree({ cwd, source: sourceSha, host });
+  const base = { host, target: built.config.target.branch, source: sourceSha, version: built.version, exportedTo: target };
+  if (built.findings.length) return { ok: false, ...base, findings: built.findings };
+
+  const entries = [...built.files.entries()]
+    .filter(([p]) => p.startsWith('.opencode/'))
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  const generated = new Set(entries.map(([p]) => p));
+  const conflicts = [];
+  const componentConflicts = new Map(); // rel component path -> conflict, collected once per component
+  const plan = []; // {path, dest, entry, action: 'created'|'updated'|'unchanged'}
+  for (const [p, entry] of entries) {
+    const segments = p.split('/');
+    if (path.posix.isAbsolute(p) || segments.includes('..') || segments[0] !== '.opencode') {
+      conflicts.push({ path: p, reason: 'generated path escapes .opencode/' });
+      continue;
+    }
+    if (entry.mode === '120000') {
+      conflicts.push({ path: p, reason: 'generated entry is a symlink' });
+      continue;
+    }
+    const dest = path.join(targetReal, ...segments);
+    const destRel = path.relative(ocRoot, dest);
+    if (!destRel || destRel.startsWith('..') || path.isAbsolute(destRel)) {
+      conflicts.push({ path: p, reason: 'destination escapes .opencode/' });
+      continue;
+    }
+    // Every existing intermediate component must be a plain directory: a symlink/junction
+    // would silently redirect writes outside .opencode/, and a regular file there would
+    // fail mid-write (ENOTDIR) after earlier files had already landed.
+    let cur = ocRoot;
+    let badComponent = false;
+    for (const seg of segments.slice(1, -1)) {
+      cur = path.join(cur, seg);
+      let segStat = null;
+      try { segStat = fs.lstatSync(cur); } catch { break; } // absent: deeper components are absent too
+      const segRel = path.relative(targetReal, cur).split(path.sep).join('/');
+      if (segStat.isSymbolicLink()) {
+        if (!componentConflicts.has(segRel)) componentConflicts.set(segRel, { path: segRel, reason: 'intermediate path is a symlink' });
+        badComponent = true;
+        break;
+      }
+      if (!segStat.isDirectory()) {
+        if (!componentConflicts.has(segRel)) componentConflicts.set(segRel, { path: segRel, reason: 'intermediate path exists and is not a directory' });
+        badComponent = true;
+        break;
+      }
+    }
+    if (badComponent) continue;
+    let destStat = null;
+    try { destStat = fs.lstatSync(dest); } catch { /* absent */ }
+    if (destStat && destStat.isSymbolicLink()) { conflicts.push({ path: p, reason: 'destination is a symlink' }); continue; }
+    if (destStat && !destStat.isFile()) { conflicts.push({ path: p, reason: 'destination exists and is not a regular file' }); continue; }
+    let action = 'created';
+    if (destStat) action = fs.readFileSync(dest).equals(entry.buf) ? 'unchanged' : 'updated';
+    plan.push({ path: p, dest, entry, action });
+  }
+  if (componentConflicts.size) conflicts.push(...componentConflicts.values());
+  if (conflicts.length) return { ok: false, ...base, conflicts };
+
+  // User-owned files already under .opencode/ that AgenTeX did not generate: preserved, never touched.
+  const preserved = [];
+  if (ocStat) {
+    const walk = (d, relBase) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory() && e.name === 'node_modules') continue;
+        const rel = relBase ? `${relBase}/${e.name}` : e.name;
+        if (e.isDirectory()) walk(path.join(d, e.name), rel);
+        else if (e.isFile() || e.isSymbolicLink()) {
+          const genPath = `.opencode/${rel}`;
+          if (!generated.has(genPath)) preserved.push(genPath);
+        }
+      }
+    };
+    walk(ocRoot, '');
+    preserved.sort();
+  }
+
+  if (!dryRun) {
+    for (const { dest, entry, action } of plan) {
+      if (action === 'unchanged') continue;
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, entry.buf);
+      if (entry.mode === '100755') { try { fs.chmodSync(dest, 0o755); } catch { /* best effort */ } }
+    }
+  }
+  const pick = (a) => plan.filter((x) => x.action === a).map((x) => x.path);
+  return {
+    ok: true, ...base, files: entries.length,
+    created: pick('created'), updated: pick('updated'), unchanged: pick('unchanged'),
+    preserved, dryRun: !!dryRun,
+  };
+}
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '');
     if (key === 'list') { out.list = true; continue; }
-    if (!['host', 'source', 'parent', 'push'].includes(key) || argv[i + 1] === undefined
+    if (key === 'dry-run') { out.dryRun = true; continue; }
+    if (!['host', 'source', 'parent', 'push', 'export'].includes(key) || argv[i + 1] === undefined
       || argv[i + 1].startsWith('--')) {
       throw new Error(`unexpected argument: ${argv[i]}${argv[i + 1] ? ` ${argv[i + 1]}` : ''}`);
     }
     out[key] = argv[++i];
   }
   if (!out.host) throw new Error('--host <name> is required');
+  if (out.export && out.push) throw new Error('--export cannot be combined with --push');
+  if (out.export && out.parent) throw new Error('--export cannot be combined with --parent');
+  if (out.export && out.list) throw new Error('--export cannot be combined with --list');
+  if (out.dryRun && !out.export) throw new Error('--dry-run requires --export');
   return out;
 }
 
@@ -201,6 +344,12 @@ function main() {
   const cwd = process.cwd();
   try {
     const args = parseArgs(process.argv.slice(2));
+    if (args.export) {
+      const res = exportTree({ cwd, source: args.source || 'HEAD', host: args.host, dir: args.export, dryRun: args.dryRun });
+      console.log(JSON.stringify(res));
+      process.exitCode = res.ok ? 0 : 1;
+      return;
+    }
     const remote = args.push || 'origin';
     const sourceSha = resolveCommit(cwd, args.source || 'HEAD');
     if (!sourceSha) throw new Error(`unknown --source ref: ${args.source || 'HEAD'}`);
@@ -239,4 +388,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { buildTree, buildHostCommit, readHostConfig, COMMON_EXCLUDES };
+module.exports = { buildTree, buildHostCommit, exportTree, readHostConfig, COMMON_EXCLUDES };
