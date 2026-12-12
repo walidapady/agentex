@@ -18,6 +18,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { buildTree, buildHostCommit } = require('./build_host.js');
+const { trackChild, waitForExit, ensureChildDead, cleanupTempDir } = require('./child_lifecycle.js');
+// Targeted validation only: `node generated_tree.test.js --only F7` runs prerequisites
+// (inventory/materialize/syntax/shim self-test) + tests whose name contains the token.
+// Default (no args, as CI runs it) executes the full suite unchanged.
 
 const SHIM = path.join(__dirname, 'isolation_shim.js');
 const REPO = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
@@ -203,7 +207,10 @@ const B_NOT_ALLOWLISTED = [
 ];
 
 let passed = 0; const failures = []; const blocked = [];
+const ONLY = process.argv[2] === '--only' ? process.argv[3] : null;
+const PREREQ = ['inventory:', 'materialize', 'syntax:', 'isolation shim'];
 async function test(name, fn) {
+  if (ONLY && !name.includes(ONLY) && !PREREQ.some((p) => name.startsWith(p))) return;
   try { await fn(); passed++; console.log(`  ok - ${name}`); }
   catch (e) { failures.push(`${name}: ${e.message}`); console.error(`  FAIL - ${name}: ${e.message}`); }
 }
@@ -221,7 +228,7 @@ async function main() {
   fs.mkdirSync(fixtureHome, { recursive: true });
   const built = buildTree({ cwd: REPO, source: 'HEAD', host: 'opencode' });
   const statusBefore = gitStatus();
-  let fixtureServer = null; let fixturePort = 0;
+  let fixtureServer = null; let fixturePort = 0; let fixtureTrack = null;
 
   function shimEnv({ roots, loopbackPort = 0, spawnRules = [], stub = null, logName }) {
     const log = path.join(tmpRoot, logName);
@@ -279,6 +286,7 @@ async function main() {
       // The loopback fixture lives in its OWN child process: spawnSync would block
       // this harness's event loop and deadlock an in-process server.
       fixtureServer = spawn(process.execPath, ['-e', "const h = require('node:http'); const s = h.createServer((q, r) => { r.writeHead(200); r.end('ok'); }); s.listen(0, '127.0.0.1', () => console.log('PORT ' + s.address().port));"], { stdio: ['ignore', 'pipe', 'pipe'] });
+      fixtureTrack = trackChild(fixtureServer);
       fixturePort = await new Promise((resolve, reject) => {
         let buf = '';
         fixtureServer.stdout.on('data', (d) => { buf += d; const m = buf.match(/PORT (\d+)/); if (m) resolve(Number(m[1])); });
@@ -481,34 +489,55 @@ async function main() {
       });
       const env = shimEnv({ roots: [genRoot, wizProject, tmpRoot], loopbackPort: freePort, logName: 'f7.jsonl' });
       const child = spawn(process.execPath, [path.join(installRoot, 'scripts', 'wizard', 'server.js'), wizProject, `--port=${freePort}`, '--no-open'], { cwd: wizProject, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      // Exit listener registered NOW, synchronously after spawn: a wizard that exits
+      // before any wait still resolves waitForExit (the pre-repair race hung here).
+      const tracked = trackChild(child);
       let out = '';
       child.stdout.on('data', (d) => { out += d; });
       child.stderr.on('data', (d) => { out += d; });
       const probeFetch = (p, headers = {}) => {
         const clean = { ...process.env };
         delete clean.NODE_OPTIONS;
-        const r = spawnSync(process.execPath, ['-e', `fetch('http://127.0.0.1:${freePort}${p}', { headers: ${JSON.stringify(headers)} }).then(async (x) => { console.log(x.status); console.log((await x.text()).slice(0, 2000)); }).catch((e) => { console.error(String(e)); process.exit(3); })`], { encoding: 'utf8', timeout: 10000, env: clean });
+        const r = spawnSync(process.execPath, ['-e', `fetch('http://127.0.0.1:${freePort}${p}', { headers: ${JSON.stringify(headers)} }).then(async (x) => { const t = await x.text(); console.log(x.status); console.log('TOKEN:' + ((t.match(/const TOKEN = '([^']+)'/) || [])[1] || '')); console.log(t.slice(0, 500)); }).catch((e) => { console.error(String(e)); process.exit(3); })`], { encoding: 'utf8', timeout: 10000, env: clean, maxBuffer: 1 << 24 });
         return r;
       };
-      let setupRes = null;
-      for (let i = 0; i < 40 && !setupRes; i++) {
-        const r = probeFetch('/setup?lang=en');
-        if (r.status === 0 && r.stdout.startsWith('200')) setupRes = r;
-        else await new Promise((res2) => setTimeout(res2, 250));
+      let failure = null;
+      try {
+        let setupRes = null;
+        for (let i = 0; i < 40 && !setupRes; i++) {
+          const r = probeFetch('/setup?lang=en');
+          if (r.status === 0 && r.stdout.startsWith('200')) setupRes = r;
+          else await new Promise((res2) => setTimeout(res2, 250));
+        }
+        assert.ok(setupRes, `wizard /setup never answered; child out: ${out.slice(0, 400)}`);
+        const token = (setupRes.stdout.match(/^TOKEN:(.*)$/m) || [])[1];
+        assert.ok(token, 'wizard token not found in /setup page');
+        const done = probeFetch('/api/done', { 'x-wizard-token': token });
+        assert.strictEqual(done.status, 0, done.stderr);
+        assert.ok(done.stdout.startsWith('200'), done.stdout.slice(0, 200));
+        const exited = await waitForExit(tracked, 10000);
+        assert.ok(!exited.timeout, `wizard did not terminate via /api/done within 10s; out: ${out.slice(0, 400)}`);
+        assert.strictEqual(exited.code, 0, `wizard exit code ${exited.code} (signal ${exited.signal}); out: ${out.slice(0, 400)}`);
+        assert.ok(out.includes('Done. Closing server'), out.slice(0, 400));
+        assertNoBlocked(path.join(tmpRoot, 'f7.jsonl'));
+      } catch (e) {
+        failure = e;
       }
-      assert.ok(setupRes, `wizard /setup never answered; child out: ${out.slice(0, 400)}`);
-      const token = (setupRes.stdout.match(/const TOKEN = '([^']+)'/) || [])[1];
-      assert.ok(token, 'wizard token not found in /setup page');
-      const done = probeFetch('/api/done', { 'x-wizard-token': token });
-      assert.strictEqual(done.status, 0, done.stderr);
-      assert.ok(done.stdout.startsWith('200'), done.stdout.slice(0, 200));
-      const code = await new Promise((resolve) => {
-        const timer = setTimeout(() => { child.kill('SIGKILL'); resolve('timeout'); }, 10000);
-        child.once('exit', (c) => { clearTimeout(timer); resolve(c); });
-      });
-      assert.strictEqual(code, 0, `wizard did not terminate cleanly via /api/done (code=${code}); out: ${out.slice(0, 400)}`);
-      assert.ok(out.includes('Done. Closing server'), out.slice(0, 400));
-      assertNoBlocked(path.join(tmpRoot, 'f7.jsonl'));
+      // Guaranteed termination on EVERY path (pass or fail). A surviving wizard is an
+      // explicit test failure here — never a silently leaked process.
+      try {
+        await ensureChildDead(tracked);
+        assert.ok(tracked.isDead(), `wizard pid ${child.pid} still alive after ensureChildDead`);
+        await new Promise((resolve, reject) => {
+          const s = http.createServer();
+          s.once('error', reject);
+          s.listen(freePort, '127.0.0.1', () => s.close(resolve));
+        });
+        console.log(`  F7 wizard pid ${child.pid} terminated; port ${freePort} released`);
+      } catch (e) {
+        failure = failure ? new Error(`${failure.message} | cleanup: ${e.message}`) : e;
+      }
+      if (failure) throw failure;
     });
 
     await test('L4: lone .opencode copy (no root scripts/) passes L1 + A-probes + F2', () => {
@@ -536,15 +565,33 @@ async function main() {
       const committed = buildHostCommit({ cwd: REPO, source: 'HEAD', host: 'opencode' });
       assert.strictEqual(committed.ok, true);
     });
-  } finally {
-    if (fixtureServer) { try { fixtureServer.kill('SIGKILL'); } catch { /* already gone */ } }
-    const resolvedTmp = path.resolve(tmpRoot);
-    if (resolvedTmp.startsWith(path.resolve(os.tmpdir()))) fs.rmSync(resolvedTmp, { recursive: true, force: true });
+  } catch (e) {
+    failures.push(`fatal: ${e.message}`);
+    console.error(`  FATAL - ${e.stack || e.message}`);
   }
 
-  console.log(`\n${passed} passed, ${failures.length} FAILED, ${blocked.length} BLOCKED (documented)`);
-  for (const b of blocked) console.log(`  BLOCKED ${b}`);
-  process.exitCode = failures.length ? 1 : 0;
+  // Cleanup must NEVER mask results or suppress the summary (the 2026-12-12 hang):
+  // kill tracked children first, then bounded-retry temp removal; any cleanup
+  // problem is recorded as its own failure AFTER the per-test results exist.
+  let cleanupError = null;
+  try {
+    if (fixtureTrack) await ensureChildDead(fixtureTrack);
+  } catch (e) { cleanupError = e; }
+  try {
+    const r = await cleanupTempDir(tmpRoot, { tmpBase: os.tmpdir() });
+    if (!r.ok && !cleanupError) cleanupError = r.error;
+  } catch (e) { if (!cleanupError) cleanupError = e; }
+  if (cleanupError) {
+    failures.push(`cleanup: ${cleanupError.message}`);
+    console.error(`  CLEANUP FAILED (results above stand): ${cleanupError.message}`);
+  }
+
+  const summary = [`\n${passed} passed, ${failures.length} FAILED, ${blocked.length} BLOCKED (documented)`,
+    ...blocked.map((b) => `  BLOCKED ${b}`)].join('\n') + '\n';
+  fs.writeSync(1, summary);
+  // Explicit exit: guarantees termination even if a handle leaked (failures above
+  // already recorded it). writeSync above ensures the summary is flushed first.
+  process.exit(failures.length ? 1 : 0);
 }
 
-main().catch((e) => { console.error(e); process.exitCode = 1; });
+main().catch((e) => { try { fs.writeSync(2, `FATAL ${e.stack || e.message}\n`); } catch { /* ignore */ } process.exit(1); });
