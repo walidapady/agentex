@@ -176,6 +176,61 @@ test('preamble: inserted after the frontmatter of targets only, with {root} per 
   assert.strictEqual(read(files, 'skills/a/references/r.md'), 'ref');
 });
 
+test('frontmatter: array values render as a block list (permission rules)', () => {
+  const out = T.renderFrontmatter({
+    name: 'x', mode: 'subagent',
+    permissions: [
+      { action: 'question', resource: '*', effect: 'deny' },
+      { action: 'edit', resource: 'executions/**', effect: 'allow' },
+    ],
+  });
+  assert.ok(out.includes('permissions:\n  - action: question\n    resource: "*"\n    effect: deny\n  - action: edit\n    resource: "executions/**"\n    effect: allow'), out);
+});
+
+test('agentFrontmatter: Claude tools field becomes V2 mode + permissions; body and placeholders untouched', () => {
+  const body = '\nRun {{SESSION}} via node ${CLAUDE_PLUGIN_ROOT}/skills/x/scripts/run.js\n';
+  const files = tree({
+    'agents/w-executor.md': `---\nname: w-executor\ndescription: Does work.\ntools: Bash, Read, Write\n---${body}`,
+    'agents/plain.md': '---\ndescription: No name field.\ntools: Bash\n---\nBody only\n',
+  });
+  T.TRANSFORMS.agentFrontmatter(files, {
+    mode: 'subagent',
+    permissions: [{ action: 'question', resource: '*', effect: 'deny' }],
+    byAgent: { 'w-executor': [{ action: 'shell', resource: 'curl *', effect: 'deny' }] },
+  });
+  const w = read(files, 'agents/w-executor.md');
+  assert.ok(w.startsWith('---\nname: w-executor\ndescription: "Does work."\nmode: subagent\npermissions:\n  - action: question\n    resource: "*"\n    effect: deny\n  - action: shell\n    resource: "curl *"\n    effect: deny\n---\n'), w);
+  assert.ok(w.endsWith(body), 'body preserved byte for byte, placeholders included');
+  assert.ok(!/^tools:/m.test(w), 'no Claude tools field survives');
+  assert.match(read(files, 'agents/plain.md'), /^---\nname: plain\ndescription: "No name field\."/, 'name falls back to the file name');
+  assert.throws(() => T.TRANSFORMS.agentFrontmatter(tree({ 'agents/bad.md': '---\nname: bad\n---\nx' }), {}),
+    /has no description/, 'a descriptionless agent fails the build, loudly');
+});
+
+test('moveDirs: trees relocate under the new prefix; missing source or collision throws', () => {
+  const files = tree({ 'skills/a/SKILL.md': 'x', 'skills/a/scripts/s.js': 'y', 'other.md': 'z' });
+  T.TRANSFORMS.moveDirs(files, { pairs: [['skills', '.opencode/skills']] });
+  assert.deepStrictEqual([...files.keys()].sort(), ['.opencode/skills/a/SKILL.md', '.opencode/skills/a/scripts/s.js', 'other.md']);
+  assert.throws(() => T.TRANSFORMS.moveDirs(files, { pairs: [['nope', '.opencode/nope']] }), /no files under/);
+  const clash = tree({ 'skills/a/SKILL.md': 'x', '.opencode/skills/a/SKILL.md': 'y' });
+  assert.throws(() => T.TRANSFORMS.moveDirs(clash, { pairs: [['skills', '.opencode/skills']] }), /already exists/);
+});
+
+test('relocateRefs: literal pairs apply only inside the path scope', () => {
+  const files = tree({
+    'scripts/lib/s.js': "path.join(pluginRoot, 'skills', 'api-integration')",
+    'skills/a/SKILL.md': 'see <agentex-root>/skills/a/x.js',
+    'docs/d.md': 'see <agentex-root>/skills/a/x.js',
+  });
+  T.TRANSFORMS.relocateRefs(files, { paths: ['**/*.js'], pairs: [["path.join(pluginRoot, 'skills',", "path.join(pluginRoot, '.opencode', 'skills',"]] });
+  assert.strictEqual(read(files, 'scripts/lib/s.js'), "path.join(pluginRoot, '.opencode', 'skills', 'api-integration')");
+  assert.ok(read(files, 'skills/a/SKILL.md').includes('<agentex-root>/skills/'), 'md untouched by the js-scoped pass');
+  T.TRANSFORMS.relocateRefs(files, { paths: ['**/*.md'], pairs: [['<agentex-root>/skills/', '<agentex-root>/.opencode/skills/']] });
+  assert.ok(read(files, 'skills/a/SKILL.md').includes('<agentex-root>/.opencode/skills/'));
+  assert.ok(read(files, 'docs/d.md').includes('<agentex-root>/.opencode/skills/'));
+  assert.throws(() => T.TRANSFORMS.relocateRefs(files, {}), /pairs required/);
+});
+
 test('applyTransforms runs in order and rejects an unknown transform', () => {
   const files = tree({ 'skills/a/SKILL.md': '---\nname: a\n---\n${CLAUDE_PLUGIN_ROOT}/x' });
   T.applyTransforms(files, [['pluginRoot', {}], ['preamble', { text: 'root {root}' }]], CTX);

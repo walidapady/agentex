@@ -80,12 +80,25 @@ function parseFrontmatter(content) {
   return { data, body: content.slice(m[0].length) };
 }
 // Identifier-like strings stay bare; anything else is JSON-quoted, which is a valid YAML
-// double-quoted scalar, so values round-trip.
+// double-quoted scalar, so values round-trip. Array values render as a YAML block list;
+// an array of flat objects (e.g. OpenCode permission rules) renders one mapping per item.
 function renderFrontmatter(data) {
   const scalar = (v) => (typeof v !== 'string' ? String(v) : /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(v) ? v : JSON.stringify(v));
-  const lines = Object.entries(data)
-    .filter(([, v]) => v !== undefined && v !== null && v !== '')
-    .map(([k, v]) => `${k}: ${scalar(v)}`);
+  const lines = [];
+  for (const [k, v] of Object.entries(data)) {
+    if (v === undefined || v === null || v === '') continue;
+    if (Array.isArray(v)) {
+      lines.push(`${k}:`);
+      for (const item of v) {
+        if (item && typeof item === 'object') {
+          const entries = Object.entries(item);
+          if (!entries.length) continue;
+          lines.push(`  - ${entries[0][0]}: ${scalar(entries[0][1])}`);
+          for (const [ik, iv] of entries.slice(1)) lines.push(`    ${ik}: ${scalar(iv)}`);
+        } else lines.push(`  - ${scalar(item)}`);
+      }
+    } else lines.push(`${k}: ${scalar(v)}`);
+  }
   return `---\n${lines.join('\n')}\n---\n`;
 }
 
@@ -224,7 +237,63 @@ function preamble(files, params, ctx) {
   }
 }
 
-const TRANSFORMS = { manifest, pluginRoot, commandsToSkills, invocations, moveAgents, askUser, preamble };
+// Convert Claude agent definitions (agents/<n>.md: name/description/tools frontmatter) to
+// OpenCode V2 agents: name/description kept, `tools:` dropped (OpenCode silently SKIPS an
+// agent file whose frontmatter it cannot parse — proven in the Phase 0 spike), `mode` and
+// ordered `permissions` added. Params: { mode?, permissions?: [rule], byAgent?: { <name>: [rule] } };
+// a rule is a flat { action, resource, effect } object. The body — execution contract and
+// every template placeholder in it — is preserved byte for byte.
+function agentFrontmatter(files, params = {}) {
+  const extra = params.byAgent || {};
+  for (const p of [...files.keys()].filter((k) => /^agents\/[^/]+\.md$/.test(k)).sort()) {
+    const { data, body } = parseFrontmatter(text(files.get(p)));
+    if (!data || !data.description) throw new Error(`agentFrontmatter: ${p} has no description`);
+    const name = data.name || p.slice('agents/'.length, -'.md'.length);
+    const head = renderFrontmatter({
+      name,
+      description: data.description,
+      mode: params.mode || 'subagent',
+      permissions: [...(params.permissions || []), ...(extra[name] || [])],
+    });
+    setText(files.get(p), head + body);
+  }
+}
+
+// Move whole directory trees to a new prefix (params.pairs: [[from, to], ...]). Throws on a
+// missing source or a target that collides with an existing path — a half-moved tree must
+// never ship.
+function moveDirs(files, params) {
+  const pairs = params.pairs || (params.from ? [[params.from, params.to]] : []);
+  if (!pairs.length) throw new Error('moveDirs: pairs (or from/to) required');
+  for (const [from, to] of pairs) {
+    const src = `${from.replace(/\/+$/, '')}/`;
+    const dst = `${to.replace(/\/+$/, '')}/`;
+    const moving = [...files.keys()].filter((k) => k.startsWith(src)).sort();
+    if (!moving.length) throw new Error(`moveDirs: no files under ${src}`);
+    for (const p of moving) {
+      const target = dst + p.slice(src.length);
+      if (files.has(target)) throw new Error(`moveDirs: ${target} already exists`);
+      files.set(target, files.get(p));
+      files.delete(p);
+    }
+  }
+}
+
+// Literal text replacements, scoped by path patterns — the deterministic way to relocate
+// references (plugin-root joins in JS, <agentex-root>/… paths in prose) after a moveDirs.
+// Params: { pairs: [[from, to], ...], paths? } (paths default: every text file).
+function relocateRefs(files, params) {
+  if (!params.pairs || !params.pairs.length) throw new Error('relocateRefs: pairs required');
+  const inScope = matcher(params.paths || ['**/*']);
+  for (const [p, file] of files) {
+    if (!inScope(p) || !isText(file)) continue;
+    let t = text(file);
+    for (const [from, to] of params.pairs) t = t.split(from).join(to);
+    if (t !== text(file)) setText(file, t);
+  }
+}
+
+const TRANSFORMS = { manifest, pluginRoot, commandsToSkills, invocations, moveAgents, askUser, preamble, agentFrontmatter, moveDirs, relocateRefs };
 
 function applyTransforms(files, list, ctx) {
   for (const entry of list || []) {

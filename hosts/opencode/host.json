@@ -1,0 +1,160 @@
+{
+  "label": "OpenCode",
+  "description": "Branch `opencode`, for OpenCode V2. Native .opencode layout (skills/, agents/, commands/) — that tree is the single authoritative discovery source; the root-level skills/agents/commands folders are moved, never copied, so no skill ID is registered twice (Phase 0 spike: explicit skills config paths outrank project .opencode/skills, so dual registration makes precedence depend on source order). Agents are converted to OpenCode V2 frontmatter (mode: subagent + ordered permissions): the Claude `tools:` field makes OpenCode silently skip the agent file (spike-proven: 'agent file skipped … at [\"tools\"]'). ${CLAUDE_PLUGIN_ROOT} becomes the <agentex-root> placeholder (OpenCode expands it nowhere), AskUserQuestion becomes the `question` tool, and the three plugin-root-anchored runtime joins (scaffold sample copies, secret-scan require, CI settings path) are relocated under .opencode/. OpenCode has no plugin store or marketplace, so there is no tag and no submission step: the branch is consumed by cloning it and copying/symlinking .opencode/ into a project (or a global config dir). The .claude-plugin manifest is kept inert so the scripts' version reads keep working. Full project permission configuration and scaffolding migration are Phase 2; Phase 1 agent permissions are least-privilege deltas over OpenCode's base policy (executors never ask, never nest, never edit outside executions/, never read secrets or saved logins, and carry explicit shell deny rules for destructive commands).",
+  "target": {
+    "branch": "opencode"
+  },
+  "exclude": [
+    "skills/browser-testing",
+    "docs/contributing"
+  ],
+  "transforms": [
+    [
+      "agentFrontmatter",
+      {
+        "mode": "subagent",
+        "permissions": [
+          { "action": "question", "resource": "*", "effect": "deny" },
+          { "action": "subagent", "resource": "*", "effect": "deny" },
+          { "action": "browser", "resource": "*", "effect": "deny" },
+          { "action": "edit", "resource": "*", "effect": "deny" },
+          { "action": "edit", "resource": "executions/**", "effect": "allow" },
+          { "action": "read", "resource": "**/.env", "effect": "deny" },
+          { "action": "read", "resource": "**/.env.*", "effect": "deny" },
+          { "action": "read", "resource": "**/*.pem", "effect": "deny" },
+          { "action": "read", "resource": "**/*.key", "effect": "deny" },
+          { "action": "read", "resource": "**/*.pfx", "effect": "deny" },
+          { "action": "read", "resource": "**/id_rsa*", "effect": "deny" },
+          { "action": "read", "resource": "test/.auth/**", "effect": "deny" },
+          { "action": "shell", "resource": "git push *", "effect": "deny" },
+          { "action": "shell", "resource": "git reset --hard*", "effect": "deny" },
+          { "action": "shell", "resource": "git clean*", "effect": "deny" },
+          { "action": "shell", "resource": "rm *", "effect": "deny" },
+          { "action": "shell", "resource": "Remove-Item *", "effect": "deny" },
+          { "action": "shell", "resource": "rmdir *", "effect": "deny" },
+          { "action": "shell", "resource": "npx playwright-cli *close-all*", "effect": "deny" },
+          { "action": "shell", "resource": "npx playwright-cli *kill-all*", "effect": "deny" },
+          { "action": "shell", "resource": "adb uninstall*", "effect": "deny" },
+          { "action": "shell", "resource": "adb shell pm uninstall*", "effect": "deny" },
+          { "action": "shell", "resource": "adb shell pm clear*", "effect": "deny" },
+          { "action": "shell", "resource": "adb reboot*", "effect": "deny" },
+          { "action": "shell", "resource": "adb root*", "effect": "deny" },
+          { "action": "shell", "resource": "xcrun simctl erase*", "effect": "deny" },
+          { "action": "shell", "resource": "xcrun simctl uninstall*", "effect": "deny" },
+          { "action": "shell", "resource": "xcrun simctl spawn*", "effect": "deny" }
+        ],
+        "byAgent": {
+          "api-executor": [
+            { "action": "shell", "resource": "curl *", "effect": "deny" },
+            { "action": "shell", "resource": "sqlcmd *", "effect": "deny" }
+          ],
+          "qa-executor": [
+            { "action": "shell", "resource": "curl *", "effect": "deny" },
+            { "action": "shell", "resource": "sqlcmd *", "effect": "deny" }
+          ],
+          "mobile-qa-executor": [
+            { "action": "shell", "resource": "sqlcmd *", "effect": "deny" }
+          ]
+        }
+      }
+    ],
+    [
+      "pluginRoot",
+      {
+        "mode": "placeholder"
+      }
+    ],
+    [
+      "moveDirs",
+      {
+        "pairs": [
+          ["skills", ".opencode/skills"],
+          ["agents", ".opencode/agents"],
+          ["commands", ".opencode/commands"]
+        ]
+      }
+    ],
+    [
+      "relocateRefs",
+      {
+        "paths": ["**/*.js"],
+        "pairs": [
+          ["path.join(pluginRoot, 'skills',", "path.join(pluginRoot, '.opencode', 'skills',"],
+          ["path.join(PLUGIN_ROOT, 'skills',", "path.join(PLUGIN_ROOT, '.opencode', 'skills',"],
+          ["require('../../skills/", "require('../../.opencode/skills/"]
+        ]
+      }
+    ],
+    [
+      "relocateRefs",
+      {
+        "paths": ["**/*.md"],
+        "pairs": [
+          ["<agentex-root>/skills/", "<agentex-root>/.opencode/skills/"],
+          ["<agentex-root>/agents/", "<agentex-root>/.opencode/agents/"],
+          ["<agentex-root>/commands/", "<agentex-root>/.opencode/commands/"]
+        ]
+      }
+    ],
+    [
+      "askUser",
+      {
+        "replacement": "`question` tool call"
+      }
+    ],
+    [
+      "preamble",
+      {
+        "targets": [
+          ".opencode/skills/*/SKILL.md",
+          ".opencode/agents/*.md",
+          ".opencode/commands/*.md"
+        ],
+        "text": "> **AgenTeX on {host}.** `<agentex-root>` stands for this plugin's install folder: `{root}` from the folder this file is in. Resolve it to an absolute path before you run or read anything that uses it. When a step says to dispatch a bundled agent (`qa-executor`, `api-executor`, `mobile-qa-executor`), start it with the `subagent` tool — the definitions are native agents in `<agentex-root>/.opencode/agents/`."
+      }
+    ]
+  ],
+  "guards": {
+    "skills": {
+      "prefix": ".opencode/skills",
+      "nameMatchesFolder": true,
+      "nameMax": 64
+    },
+    "forbiddenText": [
+      {
+        "pattern": "\\$\\{CLAUDE_PLUGIN_ROOT\\}",
+        "why": "OpenCode does not expand it anywhere"
+      },
+      {
+        "pattern": "AskUserQuestion",
+        "why": "Claude-only tool name; OpenCode uses the question tool"
+      },
+      {
+        "pattern": "<agentex-root>/skills/",
+        "why": "unrelocated plugin-root reference; skills live under .opencode/skills",
+        "paths": [".opencode"]
+      },
+      {
+        "pattern": "(^|\\n)tools:",
+        "why": "Claude agent frontmatter; OpenCode silently skips such agent files",
+        "paths": [".opencode/agents"]
+      }
+    ],
+    "forbiddenPaths": [
+      ".gitattributes",
+      "**/.DS_Store",
+      "skills",
+      "agents",
+      "commands"
+    ],
+    "manifest": {
+      "path": ".claude-plugin/plugin.json",
+      "required": [
+        "name",
+        "version",
+        "description",
+        "license"
+      ]
+    }
+  }
+}

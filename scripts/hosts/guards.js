@@ -6,16 +6,19 @@ const T = require('./transforms.js');
 
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-// Every folder directly under skills/ is a skill: it has a SKILL.md whose frontmatter
-// carries a name and a description within the host's limits.
+// Every folder directly under the skills root (params.prefix, default `skills` — hosts that
+// relocate skills, e.g. OpenCode's .opencode/skills, pass their prefix) is a skill: it has a
+// SKILL.md whose frontmatter carries a name and a description within the host's limits.
 function skills(files, params) {
   const out = [];
+  const prefix = (params.prefix || 'skills').replace(/\/+$/, '');
+  const dirRe = new RegExp(`^${prefix.replace(/[.+?^${}()|[\]\\]/g, '\\$&')}\\/([^/]+)\\/`);
   const dirs = new Set([...files.keys()]
-    .map((p) => p.match(/^skills\/([^/]+)\//)).filter(Boolean).map((m) => m[1]));
+    .map((p) => p.match(dirRe)).filter(Boolean).map((m) => m[1]));
   for (const dir of [...dirs].sort()) {
-    const p = `skills/${dir}/SKILL.md`;
+    const p = `${prefix}/${dir}/SKILL.md`;
     const file = files.get(p);
-    if (!file) { out.push({ path: `skills/${dir}/`, message: 'skill folder has no SKILL.md' }); continue; }
+    if (!file) { out.push({ path: `${prefix}/${dir}/`, message: 'skill folder has no SKILL.md' }); continue; }
     const { data } = T.parseFrontmatter(T.text(file));
     if (!data) { out.push({ path: p, message: 'no frontmatter' }); continue; }
     if (!data.name) out.push({ path: p, message: 'frontmatter has no name' });
