@@ -21,7 +21,7 @@ const https = require('node:https');
 const cp = require('node:child_process');
 
 const LOG = process.env.AGENTEX_SHIM_LOG || null;
-const ROOTS = (JSON.parse(process.env.AGENTEX_SHIM_ROOTS || '[]')).map((r) => path.resolve(r));
+const ROOTS = (JSON.parse(process.env.AGENTEX_SHIM_ROOTS || '[]')).filter((r) => typeof r === 'string' && r).map((r) => path.resolve(r));
 const LOOPBACK_PORT = Number(process.env.AGENTEX_SHIM_LOOPBACK_PORT || 0);
 const SPAWN_RULES = new Set(JSON.parse(process.env.AGENTEX_SHIM_SPAWN || '[]'));
 const STUB = process.env.AGENTEX_SHIM_STUB ? path.resolve(process.env.AGENTEX_SHIM_STUB) : null;

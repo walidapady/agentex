@@ -473,6 +473,13 @@ async function main() {
     });
 
     await test('F8: migrate.js on a stamped current project is an already-up-to-date no-op', () => {
+      if (!scaffoldProjectRoot) { // --only F8: F5+F6 did not run, build the stamp fixture here
+        scaffoldProjectRoot = path.join(tmpRoot, 'initproj8');
+        fs.mkdirSync(scaffoldProjectRoot, { recursive: true });
+        const envInit = shimEnv({ roots: [genRoot, scaffoldProjectRoot, tmpRoot], logName: 'f8-init.jsonl' });
+        const initRun = runNode([path.join(installRoot, 'scripts', 'init.js'), scaffoldProjectRoot], { cwd: scaffoldProjectRoot, env: envInit });
+        assert.strictEqual(initRun.status, 0, `${initRun.stderr}\n${initRun.stdout}`);
+      }
       const git = (...a) => execFileSync('git', a, { cwd: scaffoldProjectRoot, encoding: 'utf8' });
       git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't');
       git('add', '-A'); git('commit', '-qm', 'scaffold');
