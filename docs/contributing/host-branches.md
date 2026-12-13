@@ -10,7 +10,7 @@ generated branch by hand.
 | `copilot` | GitHub Copilot (CLI and VS Code) | awesome-copilot (pins the `copilot-v<version>` tag) |
 | `devin` | Devin Desktop / Devin CLI (formerly Windsurf) | devin-marketplace (pins a sha; `devin-v<version>` tag) |
 | `codex` | OpenAI Codex (CLI and app) | Codex Plugin Directory |
-| `opencode` | OpenCode V2 (terminal, VS Code integrated terminal, ACP clients) | — (export `.opencode/` from a checkout; no store, unpublished) |
+| `opencode` | OpenCode V2 (terminal, VS Code integrated terminal, ACP clients) | — (export `.opencode/` from a checkout; no store) |
 
 ## Installing a host branch (for testing)
 
@@ -36,8 +36,9 @@ and install it. The Codex CLI only adds marketplaces; installing happens in the 
 **Devin**: add `{"source": "github", "repo": "MhmdElGazzar/agentex", "ref": "devin"}` to
 `requiredPlugins` in `.devin/config.json`.
 
-**OpenCode** (no store; `publish:false` — the `opencode` branch is built and guarded in CI
-but not pushed): from a checkout of `main`, export the generated tree into the target
+**OpenCode** (no store; published like the other hosts — CI builds, guards, and pushes the
+`opencode` branch on every push to `main`, with no version tag): from a checkout of
+`main`, export the generated tree into the target
 project — `node scripts/hosts/build_host.js --host opencode --export <project-dir>`
 (`--dry-run` previews; `--source <ref>` defaults to committed `HEAD`). That writes only
 `<project>/.opencode/`, idempotently, preserving your own files there. The exported tree is

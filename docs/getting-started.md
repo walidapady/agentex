@@ -82,9 +82,9 @@ executions/execu_<timestamp>/
 ## OpenCode
 
 AgenTeX also runs as a native OpenCode host. There is no plugin store for it —
-the generated `opencode` branch is **not published** (`publish:false`) — so you
-install it from a local AgenTeX checkout with the builder's export mode (the
-project directory must already exist):
+the generated `opencode` branch publishes through the same GitHub Actions
+workflow as the other hosts — and you install it from a local AgenTeX checkout
+with the builder's export mode (the project directory must already exist):
 
 ```bash
 # from the AgenTeX checkout root:

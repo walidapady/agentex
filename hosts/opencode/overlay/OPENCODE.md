@@ -3,10 +3,11 @@
 This branch is generated from `main` by `scripts/hosts/build_host.js`
 (`hosts/opencode/host.json`). Do not edit it by hand — change `main` instead.
 
-> **Status: not yet published.** (`publish: false` in `hosts/opencode/host.json`
-> is unchanged: this branch is built and guarded in CI but not pushed.
-> Publication is a separate, later approval — use a local build of `main` and
-> the `--export` workflow below in the meantime.)
+> **Status: publication enabled.** This branch is built, guarded, and pushed
+> by CI on every push to `main`, like the other host branches (no tag —
+> OpenCode has no store pinning a version). Use a local build of `main` and
+> the `--export` workflow below, or clone this branch and copy/symlink its
+> `.opencode/` tree.
 >
 > **Certification status (live-verified on OpenCode):** sequential headed
 > browser execution with checkpoints and evidence; parallel subagent
@@ -41,8 +42,8 @@ the export refuses before writing anything.
 The export builds from the checkout's committed `HEAD` by default — the same
 source the branch builder publishes — so uncommitted working-tree changes are
 not included; pass `--source <ref>` to export a specific commit instead.
-(`publish: false` still applies to the generated *branch*; `--export` is a
-local materialisation of the same guarded tree and does not publish anything.)
+(`--export` is a local materialisation of the same guarded tree CI publishes;
+exporting itself publishes nothing.)
 
 **Fallback:** copy or symlink this branch's **`.opencode/` directory alone**
 into the project under test. The tree is self-contained — runtime scripts,
@@ -111,5 +112,5 @@ is part of the install.
   `@playwright/cli` + a browser binary (browser steps), Appium + a platform
   driver (mobile), `sqlcmd` (DB steps), Azure CLI (Azure resource skill only).
 
-Full installation documentation lives on `main` (`docs/`, in the OpenCode
-section once published).
+Full installation documentation lives on `main` (the OpenCode section of
+`docs/getting-started.md`).

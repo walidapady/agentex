@@ -410,7 +410,7 @@ test('this repo, opencode: native .opencode layout, converted agents, no Claude 
     assert.deepStrictEqual(b.under(root), [], `root ${root}/ must be moved under .opencode/`);
   }
   assert.ok(!b.has('.env.example') && !b.has('settings.example.json'), 'root files moved under .opencode/');
-  assert.strictEqual(b.res.config.publish, false, 'opencode host must not publish while uncertified');
+  assert.notStrictEqual(b.res.config.publish, false, 'opencode host publishes like the other hosts (no publish:false opt-out)');
   // No unresolved Claude placeholders anywhere in the tree.
   for (const p of b.paths) {
     if (!/\.(md|js|json)$/.test(p)) continue;
