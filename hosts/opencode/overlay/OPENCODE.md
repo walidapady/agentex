@@ -3,10 +3,19 @@
 This branch is generated from `main` by `scripts/hosts/build_host.js`
 (`hosts/opencode/host.json`). Do not edit it by hand — change `main` instead.
 
-> **Status: not yet published.** The OpenCode host is uncertified
-> (`publish: false` in `hosts/opencode/host.json`): this branch is built and
-> guarded in CI but not pushed until the Phase 1 remediation certification
-> gates pass. Use a local build of `main` in the meantime.
+> **Status: not yet published.** (`publish: false` in `hosts/opencode/host.json`
+> is unchanged: this branch is built and guarded in CI but not pushed.
+> Publication is a separate, later approval — use a local build of `main` and
+> the `--export` workflow below in the meantime.)
+>
+> **Certification status (live-verified on OpenCode):** sequential headed
+> browser execution with checkpoints and evidence; parallel subagent
+> dispatch/merge; cataloged API execution; single-file intake (missing and
+> unsupported files BLOCKED with no side effects); native `/init-test`
+> (scaffold into `AGENTS.md` + Setup Wizard completion). Implemented but not
+> yet live-certified: tracker flows, mobile, ui-check, kb steps, and
+> define-flow. Not every AgenTeX feature is certified — see the known
+> limitations below.
 
 ## Installation
 

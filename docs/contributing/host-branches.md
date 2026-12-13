@@ -10,7 +10,7 @@ generated branch by hand.
 | `copilot` | GitHub Copilot (CLI and VS Code) | awesome-copilot (pins the `copilot-v<version>` tag) |
 | `devin` | Devin Desktop / Devin CLI (formerly Windsurf) | devin-marketplace (pins a sha; `devin-v<version>` tag) |
 | `codex` | OpenAI Codex (CLI and app) | Codex Plugin Directory |
-| `opencode` | OpenCode V2 (terminal, VS Code integrated terminal, ACP clients) | — (clone + copy `.opencode/`; no store) |
+| `opencode` | OpenCode V2 (terminal, VS Code integrated terminal, ACP clients) | — (export `.opencode/` from a checkout; no store, unpublished) |
 
 ## Installing a host branch (for testing)
 
@@ -36,11 +36,15 @@ and install it. The Codex CLI only adds marketplaces; installing happens in the 
 **Devin**: add `{"source": "github", "repo": "MhmdElGazzar/agentex", "ref": "devin"}` to
 `requiredPlugins` in `.devin/config.json`.
 
-**OpenCode**: clone the branch and copy (or symlink) its `.opencode/` tree into the project
-(or a global OpenCode config directory). That tree is the single discovery source for skills,
-agents, and commands — do not also register the same skills through a `skills` config path.
-Full installation documentation is a later phase; the generated branch's `OPENCODE.md`
-summarises layout, prerequisites, and the single-source rule.
+**OpenCode** (no store; `publish:false` — the `opencode` branch is built and guarded in CI
+but not pushed): from a checkout of `main`, export the generated tree into the target
+project — `node scripts/hosts/build_host.js --host opencode --export <project-dir>`
+(`--dry-run` previews; `--source <ref>` defaults to committed `HEAD`). That writes only
+`<project>/.opencode/`, idempotently, preserving your own files there. The exported tree is
+the single discovery source for skills, agents, and commands — do not also register the same
+skills through a `skills` config path. The generated branch's `OPENCODE.md` summarises
+layout, prerequisites, certification status, and known limitations; `docs/getting-started.md`
+has the end-user OpenCode section.
 
 ## What this means when you change `main`
 

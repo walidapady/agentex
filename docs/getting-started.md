@@ -79,6 +79,53 @@ executions/execu_<timestamp>/
 └── ...                    # screenshots and logs backing up every result
 ```
 
+## OpenCode
+
+AgenTeX also runs as a native OpenCode host. There is no plugin store for it —
+the generated `opencode` branch is **not published** (`publish:false`) — so you
+install it from a local AgenTeX checkout with the builder's export mode (the
+project directory must already exist):
+
+```bash
+# from the AgenTeX checkout root:
+node scripts/hosts/build_host.js --host opencode --export <project-dir>
+# preview first (writes nothing):
+node scripts/hosts/build_host.js --host opencode --export <project-dir> --dry-run
+```
+
+The export writes only `<project-dir>/.opencode/` (17 skills, 11 commands,
+3 subagents, plus the scripts/templates/docs the tree needs), built from the
+checkout's committed `HEAD` (pass `--source <ref>` to pin another commit).
+Re-running it is the update mechanism: identical files are skipped, changed
+generated files are overwritten and reported, your own files under
+`.opencode/` are preserved, and nothing is deleted. It never touches your
+OpenCode configuration.
+
+Open the project in OpenCode (V2, with a configured provider/model) and
+discovery is native — no registration step. Register each skill from exactly
+one source: don't also point a `skills` config entry at the exported tree.
+Prerequisites per feature, in the project under test: Node.js 20+, git, and
+for browser steps `@playwright/cli` + a browser binary
+(`npm install -D @playwright/cli && npx playwright-cli install-browser chromium`).
+
+- `/init-test` — scaffold a starting project (sample specs, `config/project.json`,
+  `environments/qc.json`, a keys-only `.env`, `integration/` samples,
+  `executions/`), append the executions guidance bullet to `AGENTS.md`, and
+  open the Setup Wizard. For permissions, copy the rules from the exported
+  `.opencode/templates/opencode.jsonc.example` into your project's
+  `opencode.jsonc` (or `.opencode/opencode.jsonc`) and adjust — AgenTeX does
+  not apply them for you.
+- `/execute-test <url>` — sequential run with approval checkpoints.
+- `/execute-test test/gen-001/test.md` — run exactly that spec file (several
+  `.md` paths allowed); add `parallel` for one subagent per file.
+
+Live-verified on OpenCode: sequential headed browser execution, parallel
+dispatch/merge, cataloged API execution, and native `/init-test`. Not yet
+live-certified: tracker flows, mobile, ui-check, kb steps, and define-flow;
+the headless CI gate (`ci_gate.js`) still spawns Claude and is documented as
+unsupported on OpenCode. See the generated branch's `OPENCODE.md` known
+limitations for the current list.
+
 ## Quick reference
 
 - Install: `/plugin marketplace add MhmdElGazzar/elgazzar-plugins` then
