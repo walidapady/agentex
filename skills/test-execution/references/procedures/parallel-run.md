@@ -4,6 +4,13 @@ Run end to end without per-checkpoint approval, and present the final report whe
 - MERGE-time resolution of NEEDS-USER items is the only mid-flow user interaction. It happens after every executor finishes and before the final report.
 
 1. **SETUP**
+   - **Named-file scope first** (the arguments named one or more `.md` paths): before `init_run.js`, confirm EVERY named path is
+     an existing regular file and an AgenTeX spec (`spec-format.md` → "Is this file an AgenTeX spec?`), and
+     run `spec_drivers.js` on exactly the named paths and nothing else. Any missing/not-a-file or unsupported format → **BLOCKED**:
+     report that exact path as given (plus the resolved absolute path) and the reason, and stop — no run
+     folder, no browser, no steps, no substitution, no seeding. The validated files are then the run's ONLY
+     specs: exactly one session label, one bucket, and one executor per named file (steps 2–3 unchanged);
+     no named file is ever dropped (an undispatchable file is recorded `notRun` per step 3).
    - Run `init_run.js --sessions <one label per test file>`. The JSON's `sessions` keys are the unique session names to inject as each executor's `SESSION`.
    - When a report names a spec, use each session's `label`, not the ASCII session name. A spec titled in a non-Latin script has no ASCII to keep, so its session name is `spec<n>-<digest>`.
    - Run `preflight.js --needs <the run's drivers>`. Keep its JSON (it becomes `run.tools`) and the `sessions` JSON (it becomes `run.sessions`) for MERGE.
@@ -11,7 +18,7 @@ Run end to end without per-checkpoint approval, and present the final report whe
 2. **LOAD**
    - Read the planned test files, one bucket per file. By convention they live in `test/`, but use wherever the user keeps their specs.
    - Stateful scenarios stay grouped and run sequentially within their own file.
-   - First run with no specs: copy `<agentex-root>/test/suite1/` into `./test/suite1/` as an editable starting point, and tell the user to adapt it before a real regression.
+   - First run with no specs: copy `<agentex-root>/test/suite1/` into `./test/suite1/` as an editable starting point, and tell the user to adapt it before a real regression. Never in a named-file scope — a named file that fails intake is BLOCKED at SETUP, never seeded over.
 3. **DISPATCH**
    - One **qa-executor** per test file. Inject `SESSION`, `SESSION_DIR` (`…/browser-sessions/<session>`), `WORKING_DIR` (the consumer project root, where every command runs), `TARGET_URL` (empty when the file has no browser steps), `ENVIRONMENT` (empty for legacy projects), `TEST_DATA`, `LOGIN_MODE`, `DRIVERS` (that file's drivers from `spec_drivers.js`), and `TEST_SPEC` (the file's full text).
    - `TEST_DATA` is the environment's `defaults` + `users` JSON, with secrets left as `envSecret` refs. The executor never resolves them: browser fields are typed by browser-driver's `fill_secret.js`, `api:`/`db:` runners resolve their own.
