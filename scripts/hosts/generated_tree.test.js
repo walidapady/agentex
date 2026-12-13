@@ -19,6 +19,16 @@ const vm = require('node:vm');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { buildTree, buildHostCommit } = require('./build_host.js');
 const { trackChild, waitForExit, ensureChildDead, cleanupTempDir } = require('./child_lifecycle.js');
+// git commit-tree (determinism test) needs an ident even where none is configured
+// (CI runners): same convention as build_host.test.js, preserving any existing values.
+for (const [k, v] of Object.entries({
+  GIT_AUTHOR_NAME: 'test',
+  GIT_AUTHOR_EMAIL: 'test@example.com',
+  GIT_COMMITTER_NAME: 'test',
+  GIT_COMMITTER_EMAIL: 'test@example.com',
+})) {
+  if (!process.env[k]) process.env[k] = v;
+}
 // Targeted validation only: `node generated_tree.test.js --only F7` runs prerequisites
 // (inventory/materialize/syntax/shim self-test) + tests whose name contains the token.
 // Default (no args, as CI runs it) executes the full suite unchanged.
