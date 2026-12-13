@@ -1,5 +1,5 @@
 ---
-description: Execute tests against a target, optionally from a named suite folder (e.g. suite3/). Sequential (human-in-the-loop) by default; say "parallel" for an autonomous run.
+description: Execute tests against a target, a named suite folder (e.g. suite3/), or a single spec file (e.g. test/authentication/AUTH-001/test.md). Sequential (human-in-the-loop) by default; say "parallel" for an autonomous run.
 ---
 
 > **AgenTeX on GitHub Copilot.** `<agentex-root>` stands for this plugin's install folder: `..` from the folder this file is in. Resolve it to an absolute path before you run or read anything that uses it. When a step says to dispatch a bundled agent (`qa-executor`, `api-executor`, `mobile-qa-executor`), start it as a subagent.
@@ -10,7 +10,29 @@ without a browser.
 
 Target / scope: $ARGUMENTS
 
-**Suite folder (if named in the arguments):**
+**Single spec file (if a `.md` path is named) — takes precedence over every other scope form:**
+- If any argument token ends in `.md` (case-insensitive; `/` or `\` separators; surrounding quotes stripped) —
+  e.g. `test/authentication/AUTH-001/test.md` — the scope is that file, whatever else the arguments say: (a token
+  containing `://` is a URL, never a local file path, even when it ends in `.md`)
+  a suite folder, a URL, or the default suite never widens it, and a URL named alongside it is not a second
+  target (the run's target comes from the file's header or the environment, as usual). Resolve a relative
+  path against the project root; use an absolute path as given. One `.md` path runs ONLY that file; several
+  `.md` paths run only those files, nothing else.
+- **Intake, before anything is initialised or run:** the named path must be an existing regular file, and
+  the file must be an AgenTeX spec (supported shapes and the blocked unsupported shape are defined in the
+  test-execution skill's `spec-format` reference — read it when a file is named). If the file is missing,
+  is not a regular file, or is an unsupported format, STOP — **BLOCKED** — and report the exact path as
+  given (plus the resolved absolute path), naming the missing file or the unsupported format. Run no
+  `init_run.js`, open no browser, execute no step, and never substitute a similar-looking file or invent,
+  merge, or rewrite test steps to make the file runnable. (Evidence for a missing path: `spec_drivers.js`
+  on it exits 2 with `not found: <path>`.)
+- A named file suppresses all seeding: never create/seed a suite folder for it, and never run the
+  "Before running" scaffold below because of it — even when `test/` holds no specs.
+- Mode, environment, and driver rules are unchanged (the skill resolves them for the named file exactly
+  as for any spec; a `Drivers: mobile` file stays BLOCKED with the `/execute-mobile-test` redirect).
+  In CI mode the same path is the scope (`ci_gate.js --spec` form).
+
+**Suite folder (if named in the arguments, and no single spec file above):**
 - The arguments may name a suite folder, e.g. `suite3/`, `test/suite3/`, or "run suite3".
   Resolve a bare name like `suite3/` to `./test/suite3/`. Run ONLY the spec files in that
   folder (one `qa-executor` / session per file in parallel mode).
@@ -27,6 +49,8 @@ Target / scope: $ARGUMENTS
   An environment with no file is an error — list `environments/` and stop.
 
 **Before running:**
+- Never scaffold when a single spec file is named above — that scope is already settled (and a missing
+  named file is BLOCKED at intake, never a cue to seed samples).
 - If the current project has no `test/` directory (or it has no spec files), scaffold a
   starting point first — run the same steps as `/init-test` (copy the bundled samples from
   `<agentex-root>/test/suite1/` into `./test/suite1/` and ensure `./executions/`

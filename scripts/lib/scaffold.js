@@ -5,7 +5,7 @@
 // conventions" has exactly one definition and init/migrate cannot drift apart.
 //
 // Every action is idempotent and non-destructive: an existing file is never
-// overwritten; CLAUDE.md and .gitignore are append-only. Functions accept
+// overwritten; the guidance file (CLAUDE.md / AGENTS.md) and .gitignore are append-only. Functions accept
 // { dryRun: true } to report what WOULD change without writing, and return action
 // objects { kind: 'created'|'skipped', path: <project-relative>, note } instead of
 // printing — callers own the report format.
@@ -14,7 +14,7 @@ const path = require('path');
 const { isDeepStrictEqual } = require('util');
 const { ENV_KEY_MAP } = require('./env_key_map.js');
 
-// The executions/ guidance appended to the consumer's CLAUDE.md.
+// The executions/ guidance appended to the consumer's guidance file.
 const CLAUDE_MD_BULLET = [
   '- `executions/` holds generated test-run artifacts (reports, screenshots, logs).',
   '  Never read or search it when gathering context — only when explicitly asked',
@@ -150,18 +150,19 @@ function ensureGitignore(projectRoot, { dryRun = false } = {}) {
   };
 }
 
-// ── CLAUDE.md: the executions/ guidance bullet (append-only) ─────────────────
-function claudeMdHasBullet(projectRoot) {
-  const claudeMd = path.join(projectRoot, 'CLAUDE.md');
+// ── Guidance file: the executions/ bullet (append-only). CLAUDE.md by default;
+// the OpenCode generated tree (plugin root basename '.opencode') uses AGENTS.md ──
+function claudeMdHasBullet(projectRoot, fileName = 'CLAUDE.md') {
+  const claudeMd = path.join(projectRoot, fileName);
   if (!fs.existsSync(claudeMd)) return false;
   const content = fs.readFileSync(claudeMd, 'utf8');
   return content.includes('executions/') && content.includes('test-run artifacts');
 }
 
-function ensureClaudeMdBullet(projectRoot, { dryRun = false } = {}) {
-  const claudeMd = path.join(projectRoot, 'CLAUDE.md');
+function ensureClaudeMdBullet(projectRoot, { dryRun = false, fileName = 'CLAUDE.md' } = {}) {
+  const claudeMd = path.join(projectRoot, fileName);
   if (fs.existsSync(claudeMd)) {
-    if (claudeMdHasBullet(projectRoot)) {
+    if (claudeMdHasBullet(projectRoot, fileName)) {
       return { kind: 'skipped', path: rel(projectRoot, claudeMd), note: 'equivalent guidance already present' };
     }
     if (!dryRun) {
@@ -252,8 +253,10 @@ function scaffoldProject(projectRoot, pluginRoot, { dryRun = false } = {}) {
                      path.join(projectRoot, 'environments', 'qc.json'));
   }
 
-  // 5. CLAUDE.md guidance (append-only)
-  actions.push(ensureClaudeMdBullet(projectRoot, { dryRun }));
+  // 5. Guidance bullet (append-only): AGENTS.md from the OpenCode generated tree
+  // (plugin root basename '.opencode'), CLAUDE.md on every other host.
+  const guidanceFile = path.basename(pluginRoot) === '.opencode' ? 'AGENTS.md' : 'CLAUDE.md';
+  actions.push(ensureClaudeMdBullet(projectRoot, { dryRun, fileName: guidanceFile }));
 
   return actions;
 }

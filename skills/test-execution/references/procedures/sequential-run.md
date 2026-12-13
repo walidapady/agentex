@@ -1,7 +1,15 @@
 # Procedure: sequential run (human-in-the-loop)
 Stop at every ⏸. Continue only after an explicit "go" / "approved".
 
-1. **UNDERSTAND**: restate what we are testing and the acceptance criteria in your own words. ⏸ Wait for the user to confirm scope.
+0. **INTAKE** (named-file scope only — the arguments named one or more `.md` paths): before anything else,
+   confirm EVERY named path is an existing regular file and an AgenTeX spec (`spec-format.md` →
+   "Is this file an AgenTeX spec?"), and run `spec_drivers.js` on exactly the named paths and nothing else.
+   Any missing/not-a-file or unsupported format → **BLOCKED** here: report that exact path as given (plus
+   the resolved absolute path) and the reason, and stop — no `init_run.js`, no run folder, no browser, no
+   steps, no substitution, no suite seeding. The files that pass are the run's ONLY specs: every step below
+   reads scenarios from the named files and from nowhere else, and no named file is ever dropped.
+1. **UNDERSTAND**: restate what we are testing and the acceptance criteria in your own words — in a
+   named-file scope, from the named files alone. ⏸ Wait for the user to confirm scope.
 2. **PLAN**: list the scenarios (happy path, edge cases, negative cases) as a numbered plan. Do not run any step yet. ⏸ Wait for the user to approve the plan.
 3. **EXECUTE**
    - Before the first step, run `init_run.js` (no `--sessions`). It creates `executions/execu_<timestamp>/` and this run's one session name.
