@@ -76,8 +76,27 @@ executions/execu_<YYYY-MM-DD_HH-MM-SS>/
 | The user asks for a parallel / fast / regression / autonomous run | Parallel | `references/procedures/parallel-run.md` |
 | A headless `/execute-test ci …` run | CI | `references/procedures/ci-run.md`, before any action |
 
+### Which specs?
+Resolve the scope once, before any other action, in this precedence order:
+1. **Named spec file(s)** — the arguments name a `.md` path (e.g. `test/authentication/AUTH-001/test.md`):
+   that file ONLY (several `.md` paths: only those files). A named file beats a suite folder, a URL, and
+   the default suite, wherever the file lives — not only under `test/<suite>/`. Validate it at intake,
+   before `init_run.js`, any browser action, or any step:
+   - **Missing or not a regular file** → BLOCKED. Report the exact path as given plus the resolved
+     absolute path. Never substitute another file, never seed a suite for it. (`spec_drivers.js <path>`
+     is the deterministic evidence: exit 2, `not found: <path>`.)
+   - **Not an AgenTeX spec** (the unsupported shape in `references/concepts/spec-format.md` — a
+     `## Test Steps` section with no spec header and no `## Scenarios`, whether or not an
+     `## Expected Results` section follows) → BLOCKED,
+     naming the unsupported format and the fix (rewrite as header + `## Scenarios` with expectations
+     inline, or build it via `/define-flow`). Never invent, merge, or rewrite steps to make it runnable.
+2. **Named suite folder**, else 3. **the URL/default scope** — both exactly as before, seeding included.
+
+Named file(s) also suppress every scaffold/seed path (in `/execute-test` and in the procedures below).
+
 ### Which drivers?
-Run `spec_drivers.js <specs>` once, before any other action. Its `drivers` decide what the run needs:
+Run `spec_drivers.js <specs>` once, before any other action — for a named-file scope, pass exactly the
+named file(s) and nothing else. Its `drivers` decide what the run needs:
 | Drivers include | Then |
 |---|---|
 | `browser` | Read `${CLAUDE_PLUGIN_ROOT}/skills/browser-driver/SKILL.md` before the first browser action. `portalUrl` (or the spec's `Target:`) is required. |
