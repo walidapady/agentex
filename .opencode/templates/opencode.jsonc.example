@@ -1,0 +1,55 @@
+{
+  // AgenTeX on OpenCode — recommended project permissions (starting point).
+  //
+  // This is an EXAMPLE to copy into your project's opencode.jsonc (or
+  // .opencode/opencode.jsonc) and adjust. AgenTeX does not apply it for you
+  // and never changes your OpenCode configuration itself.
+  //
+  // Rule order matters: OpenCode applies the LAST matching rule, so the
+  // ask-first shell baseline comes first and the allows/denies after it
+  // override it for their patterns. Translated from settings.example.json's
+  // intent (Claude Code format) for the OpenCode permission model.
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    // Ask before any shell command not matched below.
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    // Pre-approve the commands an AgenTeX run actually issues: its bundled
+    // node runners and the browser driver.
+    { "action": "shell", "resource": "node *", "effect": "allow" },
+    { "action": "shell", "resource": "npx playwright-cli *", "effect": "allow" },
+    // Mass-kill browser verbs are never allowed (they kill other runs' browsers).
+    { "action": "shell", "resource": "npx playwright-cli *close-all*", "effect": "deny" },
+    { "action": "shell", "resource": "npx playwright-cli *kill-all*", "effect": "deny" },
+    // Ad-hoc curl/sqlcmd still prompt: API/DB steps run through the bundled
+    // catalog runners, which keep credentials off the command line.
+    { "action": "shell", "resource": "curl *", "effect": "ask" },
+    { "action": "shell", "resource": "sqlcmd *", "effect": "ask" },
+    // Destructive or publishing commands are denied outright.
+    { "action": "shell", "resource": "git push *", "effect": "deny" },
+    { "action": "shell", "resource": "git reset --hard*", "effect": "deny" },
+    { "action": "shell", "resource": "git clean*", "effect": "deny" },
+    { "action": "shell", "resource": "rm *", "effect": "deny" },
+    { "action": "shell", "resource": "Remove-Item *", "effect": "deny" },
+    { "action": "shell", "resource": "rmdir *", "effect": "deny" },
+    { "action": "shell", "resource": "adb uninstall*", "effect": "deny" },
+    { "action": "shell", "resource": "adb reboot*", "effect": "deny" },
+    { "action": "shell", "resource": "xcrun simctl erase*", "effect": "deny" },
+    // Secret material: the read tool never sees it (bundled runners resolve
+    // env vars themselves). Root-level and nested spellings both listed.
+    { "action": "read", "resource": ".env", "effect": "deny" },
+    { "action": "read", "resource": "**/.env", "effect": "deny" },
+    { "action": "read", "resource": ".env.*", "effect": "deny" },
+    { "action": "read", "resource": "**/.env.*", "effect": "deny" },
+    { "action": "read", "resource": "**/*.pem", "effect": "deny" },
+    { "action": "read", "resource": "**/*.key", "effect": "deny" },
+    { "action": "read", "resource": "**/*.pfx", "effect": "deny" },
+    { "action": "read", "resource": "**/id_rsa*", "effect": "deny" },
+    { "action": "read", "resource": "**/id_ed25519*", "effect": "deny" },
+    { "action": "read", "resource": "**/.ssh/**", "effect": "deny" },
+    { "action": "read", "resource": "**/.aws/**", "effect": "deny" },
+    { "action": "read", "resource": "test/.auth/**", "effect": "deny" },
+    // Never edit application source with the edit tool. Point this at your
+    // app's source root if it is not src/ — the rule protects nothing otherwise.
+    { "action": "edit", "resource": "src/**", "effect": "deny" }
+  ]
+}
