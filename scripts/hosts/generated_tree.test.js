@@ -149,7 +149,7 @@ const HASHES = {
   '.opencode/scripts/lib/git_plumbing.js': '23745bae23373f31',
   '.opencode/scripts/lib/precommit_hook.js': '2dbf0dff82aeb038',
   '.opencode/scripts/lib/project_config.js': '27c1016ab24dcc21',
-  '.opencode/scripts/lib/scaffold.js': '051f18657354c916',
+  '.opencode/scripts/lib/scaffold.js': '73f7ee9b83e3040f',
   '.opencode/scripts/lib/secret_scan_core.js': 'ed201c069a92d8aa',
   '.opencode/scripts/lib/tracker/adapters/ado.js': '3376ab4cf818fe1d',
   '.opencode/scripts/lib/tracker/adapters/jira.js': '2673afdbcff7e920',
@@ -469,6 +469,9 @@ async function main() {
       assert.ok(init.stdout.includes('scaffold done'), init.stdout);
       const stamp = JSON.parse(fs.readFileSync(path.join(initProject, '.agentex', 'version.json'), 'utf8'));
       assert.strictEqual(stamp.version, manifestVersion);
+      // Guidance file: the generated tree root is .opencode, so the scaffold writes AGENTS.md, never CLAUDE.md.
+      assert.ok(fs.readFileSync(path.join(initProject, 'AGENTS.md'), 'utf8').includes('test-run artifacts'), 'AGENTS.md carries the executions bullet');
+      assert.ok(!fs.existsSync(path.join(initProject, 'CLAUDE.md')), 'no CLAUDE.md from an OpenCode-root scaffold');
       scaffoldProjectRoot = initProject;
     });
 

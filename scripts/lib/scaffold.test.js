@@ -288,5 +288,55 @@ test('the scaffold\'s .gitignore does not ignore config/estimation.json or confi
   }
 });
 
+// ---- guidance bullet: filename parameter (AGENTS.md for OpenCode, CLAUDE.md default) ----
+test('guidance bullet: AGENTS.md parameter creates, appends without duplicating, preserves user content', () => {
+  const dir = proj({ 'AGENTS.md': '# Mine\n\nUser guidance.\n' });
+  const a1 = scaffold.ensureClaudeMdBullet(dir, { fileName: 'AGENTS.md' });
+  assert.strictEqual(a1.kind, 'created');
+  assert.strictEqual(a1.path, 'AGENTS.md');
+  const once = fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8');
+  assert.ok(once.startsWith('# Mine\n\nUser guidance.\n'), 'user content preserved verbatim above the bullet');
+  assert.ok(once.includes('executions/') && once.includes('test-run artifacts'));
+  assert.ok(scaffold.claudeMdHasBullet(dir, 'AGENTS.md'));
+  const a2 = scaffold.ensureClaudeMdBullet(dir, { fileName: 'AGENTS.md' });
+  assert.strictEqual(a2.kind, 'skipped', 'second run detects the existing bullet');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), once, 'no duplicate bullet appended');
+  assert.ok(!fs.existsSync(path.join(dir, 'CLAUDE.md')), 'CLAUDE.md is not created');
+});
+
+test('guidance bullet: default remains CLAUDE.md', () => {
+  const dir = proj();
+  const a = scaffold.ensureClaudeMdBullet(dir);
+  assert.strictEqual(a.path, 'CLAUDE.md');
+  assert.ok(fs.existsSync(path.join(dir, 'CLAUDE.md')));
+  assert.ok(!fs.existsSync(path.join(dir, 'AGENTS.md')));
+});
+
+test('scaffoldProject from an .opencode plugin root writes AGENTS.md, never CLAUDE.md', () => {
+  const fakeBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agentex-fake-'));
+  const pluginRoot = path.join(fakeBase, '.opencode');
+  const put = (rel, content) => {
+    const full = path.join(pluginRoot, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  };
+  put('test/suite1/a.md', '# A\n');
+  put('test/README.md', 'samples\n');
+  put('.env.example', 'KEY=\n');
+  put('skills/api-integration/templates/sample_api.json', '{}\n');
+  put('skills/db-integration/templates/sample_db.json', '{}\n');
+  put('templates/config/project.json', '{}\n');
+  put('templates/environments/qc.json', '{}\n');
+  const dir = proj();
+  const actions = scaffold.scaffoldProject(dir, pluginRoot);
+  assert.ok(actions.some(a => a.path === 'AGENTS.md'), 'the guidance action targets AGENTS.md');
+  const agents = fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8');
+  assert.ok(agents.includes('executions/') && agents.includes('test-run artifacts'));
+  assert.ok(!fs.existsSync(path.join(dir, 'CLAUDE.md')), 'no CLAUDE.md for an OpenCode-root scaffold');
+  scaffold.scaffoldProject(dir, pluginRoot);
+  const again = fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8');
+  assert.strictEqual(again.split('test-run artifacts').length - 1, 1, 're-run does not duplicate the bullet');
+});
+
 console.log(failures.length ? `\n${failures.length} FAILED, ${passed} passed` : `\n${passed} passed`);
 process.exitCode = failures.length ? 1 : 0;

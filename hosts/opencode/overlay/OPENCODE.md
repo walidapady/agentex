@@ -78,12 +78,13 @@ is part of the install.
 
 ## Known limitations (Phase 2 scope — not yet supported on OpenCode)
 
-- `/init-test` still writes Claude-era project files: the executions guidance
-  bullet goes to `CLAUDE.md` (OpenCode projects use `AGENTS.md`), and the
-  permissions reminder points at `.claude/settings.json` /
-  `settings.example.json` (Claude Code format, inert here). Scaffolding
-  *mechanics* (samples, config, `.env`, gitignore entries) work from the
-  self-contained tree; the OpenCode-native equivalents are Phase 2.
+- `/init-test` is OpenCode-native: the executions guidance bullet goes to
+  `AGENTS.md` (append-only, duplicates skipped), and the permissions reminder
+  points at `.opencode/templates/opencode.jsonc.example` — copy its rules into
+  your project's `opencode.jsonc` (or `.opencode/opencode.jsonc`) and adjust;
+  AgenTeX never applies it or changes OpenCode configuration itself. One
+  deferred follow-up: `/update-agentex` migration 06 still targets `CLAUDE.md`
+  for the same bullet (separate change, not part of initialization).
 - `ci_gate.js` (in `skills/test-execution/scripts/`) loads and preflights on
   OpenCode, but its headless-session spawn is Claude-specific
   (`claude --bare …`) and unsupported here until the Phase 2 spawn replacement.

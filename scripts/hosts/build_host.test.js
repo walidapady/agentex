@@ -855,5 +855,37 @@ test('export: target-file, .opencode-file and .opencode-symlink refusals write n
   }
 });
 
+test('opencode (working-tree host config + overlay): generated init-test is AGENTS.md-native and ships the permissions example', () => {
+  const dir = opencodeFixture();
+  write(dir, 'commands/init-test.md', fs.readFileSync(path.join(REPO, 'commands', 'init-test.md'), 'utf8'));
+  write(dir, 'hosts/opencode/overlay/.opencode/templates/opencode.jsonc.example',
+    fs.readFileSync(path.join(REPO, 'hosts/opencode/overlay/.opencode/templates/opencode.jsonc.example'), 'utf8'));
+  commitAll(dir, 'init-test fixture');
+  const res = buildTree({ cwd: dir, source: 'main', host: 'opencode' });
+  assert.deepStrictEqual(res.findings, [], JSON.stringify(res.findings.slice(0, 5)));
+  const initCmd = require('./transforms.js').text(res.files.get('.opencode/commands/init-test.md'));
+  assert.ok(initCmd.includes('AGENTS.md guidance'), 'frontmatter guidance renamed');
+  assert.ok(initCmd.includes('`AGENTS.md`/`.gitignore` are append-only'));
+  assert.ok(initCmd.includes('guidance bullet in `AGENTS.md`'));
+  assert.ok(initCmd.includes('<agentex-root>/.opencode/templates/opencode.jsonc.example'), 'permissions pointer relocated into the tree');
+  assert.ok(initCmd.includes("into their project's `opencode.jsonc`"));
+  assert.ok(!initCmd.includes('.claude/settings.json'), 'no Claude permissions instructions remain');
+  assert.ok(!initCmd.includes('CLAUDE.md guidance'));
+  assert.ok(!initCmd.includes('`CLAUDE.md`'), 'no CLAUDE.md references remain in the generated command');
+  assert.ok(res.files.has('.opencode/templates/opencode.jsonc.example'), 'permissions example ships in the generated tree (and therefore in --export)');
+  const snippet = require('./transforms.js').text(res.files.get('.opencode/templates/opencode.jsonc.example'));
+  assert.ok(snippet.includes('"permissions"'));
+  assert.ok(snippet.includes('"resource": "node *"'));
+  assert.ok(snippet.includes('"resource": "**/.env"'), 'root-path secret denies present');
+});
+
+test('this repo, claude: generated init-test retains CLAUDE.md guidance and .claude/settings.json', () => {
+  const b = repoBuild('claude');
+  const initCmd = b.read('commands/init-test.md');
+  assert.ok(initCmd.includes('CLAUDE.md guidance'));
+  assert.ok(initCmd.includes('.claude/settings.json'));
+  assert.ok(!initCmd.includes('opencode.jsonc.example'));
+});
+
 console.log(failures.length ? `\n${failures.length} FAILED, ${passed} passed` : `\n${passed} passed`);
 process.exitCode = failures.length ? 1 : 0;

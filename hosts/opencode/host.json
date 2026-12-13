@@ -157,6 +157,18 @@
       }
     ],
     [
+      "relocateRefs",
+      {
+        "paths": [".opencode/commands/init-test.md"],
+        "pairs": [
+          ["and CLAUDE.md guidance", "and AGENTS.md guidance"],
+          ["`CLAUDE.md`/`.gitignore` are append-only", "`AGENTS.md`/`.gitignore` are append-only"],
+          ["guidance bullet in `CLAUDE.md`", "guidance bullet in `AGENTS.md`"],
+          ["remind the user to copy the `permissions` block from\n   `<agentex-root>/.opencode/settings.example.json` into their project's `.claude/settings.json`\n   if they haven't already (plugin manifests can't ship permission rules).", "remind the user to add the OpenCode permission rules from\n   `<agentex-root>/.opencode/templates/opencode.jsonc.example` into their project's `opencode.jsonc`\n   (or `.opencode/opencode.jsonc`) if they haven't already. The example is a starting point to copy\n   and adjust — AgenTeX does not apply it or change OpenCode configuration itself."]
+        ]
+      }
+    ],
+    [
       "askUser",
       {
         "replacement": "`question` tool call"
