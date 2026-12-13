@@ -8,11 +8,11 @@ Official native OpenCode V2 host support was added to AgenTeX's existing multi-h
 
 ## 2. Working Copy Location
 
-`C:\Users\walid\AppData\Local\Temp\opencode\agentex-phase1-work` — full clone of the original with all 20 remote branches fetched (`origin/codex`, `copilot`, `devin`, `store`, PR/feature/fix branches preserved as remote-tracking refs). All implementation work was done there. The spike environment from Phase 0 lives alongside it at `agentex-spike\` and was not repurposed.
+`<TEMP_WORKING_COPY>` — full clone of the original with all 20 remote branches fetched (`origin/codex`, `copilot`, `devin`, `store`, PR/feature/fix branches preserved as remote-tracking refs). All implementation work was done there. The spike environment from Phase 0 lives alongside it in a sibling temp directory and was not repurposed.
 
 ## 3. Original Repository Protection Verification
 
-- Original: `D:\Projects\agentex`, HEAD `5677a10` before and after (`chore: bump to 0.29.1`), `git status --porcelain` empty at start, mid-run, and end.
+- Original: `<ORIGINAL_REPO>`, HEAD `5677a10` before and after (`chore: bump to 0.29.1`), `git status --porcelain` empty at start, mid-run, and end.
 - Nothing pushed anywhere; no branches deleted; no commits made in the original.
 - Global OpenCode configuration untouched (all OpenCode runs used project-local config in temp dirs; spike/smoke servers stopped).
 
