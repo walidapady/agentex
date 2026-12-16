@@ -9,6 +9,12 @@
 // Revised-hash note (WP1): scaffold.js, secret_scan_core.js and ci_gate.js hashes were
 // updated after the Option B topology fix (their A-era relocated strings reverted to
 // the source topology, which is correct under .opencode/). No other content changed.
+// Revised-hash note (interactive dependency setup): preflight.js (shared browser
+// check + manager-aware CLI probe), ci_preflight.js (imports the shared check) and
+// scaffold.js (node_modules/ ignore entry) changed with the OpenCode /init-test
+// prerequisite-setup flow; 05-gitignore-secrets.js title/comment updated to match.
+// Hashes recomputed from the generated tree built from that source. No other
+// generated JS changed, and the classification sets are unchanged.
 const assert = require('node:assert');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -126,8 +132,8 @@ const HASHES = {
   '.opencode/skills/test-design/scripts/create-cases.js': '43c1b21fd3f6b030',
   '.opencode/skills/test-design/scripts/testplan.js': '1a3eecb5cef085ea',
   '.opencode/skills/test-execution/scripts/ci_gate.js': 'f516557a1bfdd45d',
-  '.opencode/skills/test-execution/scripts/ci_preflight.js': '0e7b87718a41e4f2',
-  '.opencode/skills/test-execution/scripts/preflight.js': 'da8a8a120252ca29',
+  '.opencode/skills/test-execution/scripts/ci_preflight.js': '2faa04e43d30dd86',
+  '.opencode/skills/test-execution/scripts/preflight.js': 'b6352f908f4b2b23',
   '.opencode/skills/test-execution/scripts/spec_drivers.js': '0d5bd6920db6c73d',
   '.opencode/skills/test-execution/scripts/write_verdict.js': 'd65f6da2446232ad',
   '.opencode/skills/tracker-ops/scripts/workitem.js': 'ee52c827d22ddf4a',
@@ -159,7 +165,7 @@ const HASHES = {
   '.opencode/scripts/lib/git_plumbing.js': '23745bae23373f31',
   '.opencode/scripts/lib/precommit_hook.js': '2dbf0dff82aeb038',
   '.opencode/scripts/lib/project_config.js': '27c1016ab24dcc21',
-  '.opencode/scripts/lib/scaffold.js': '73f7ee9b83e3040f',
+  '.opencode/scripts/lib/scaffold.js': '60490b914d75ab94',
   '.opencode/scripts/lib/secret_scan_core.js': 'ed201c069a92d8aa',
   '.opencode/scripts/lib/tracker/adapters/ado.js': '3376ab4cf818fe1d',
   '.opencode/scripts/lib/tracker/adapters/jira.js': '2673afdbcff7e920',
@@ -173,7 +179,7 @@ const HASHES = {
   '.opencode/scripts/migrations/02-absorb-agentex-config.js': '248f036ac2b66b02',
   '.opencode/scripts/migrations/03-env-split.js': '105f6076bd70d337',
   '.opencode/scripts/migrations/04-catalog-db-connection.js': 'a9a1867f886ac126',
-  '.opencode/scripts/migrations/05-gitignore-secrets.js': 'afd1711d70713084',
+  '.opencode/scripts/migrations/05-gitignore-secrets.js': '56394e8be7fbf6ae',
   '.opencode/scripts/migrations/06-claude-md-bullet.js': 'ef64c3ea5cb4af64',
   '.opencode/scripts/migrations/07-fill-gaps.js': '9f63d11af868f3ee',
   '.opencode/scripts/migrations/08-spec-drift-scan.js': 'ab17533cfc6cc51c',

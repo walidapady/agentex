@@ -281,15 +281,35 @@ function moveDirs(files, params) {
 
 // Literal text replacements, scoped by path patterns — the deterministic way to relocate
 // references (plugin-root joins in JS, <agentex-root>/… paths in prose) after a moveDirs.
-// Params: { pairs: [[from, to], ...], paths? } (paths default: every text file).
+// Params: { pairs: [[from, to], ...], paths?, requireMatches? } (paths default: every
+// text file). By default a pair that matches nothing is a silent no-op (the historical
+// behavior every existing block relies on). requireMatches: true makes each pair fail
+// the build loudly when it matched nothing — for anchors whose absence means a silently
+// incomplete generated file (e.g. the OpenCode init-test step-5 replacement). The
+// requirement only bites when at least one in-scope file exists: a minimal tree that
+// legitimately has no file at the scoped path is not failed for an anchor it cannot hold.
 function relocateRefs(files, params) {
   if (!params.pairs || !params.pairs.length) throw new Error('relocateRefs: pairs required');
   const inScope = matcher(params.paths || ['**/*']);
+  const matched = params.pairs.map(() => 0);
+  let inScopeFiles = 0;
   for (const [p, file] of files) {
     if (!inScope(p) || !isText(file)) continue;
+    inScopeFiles++;
     let t = text(file);
-    for (const [from, to] of params.pairs) t = t.split(from).join(to);
+    params.pairs.forEach(([from, to], i) => {
+      const parts = t.split(from);
+      if (parts.length > 1) matched[i] += parts.length - 1;
+      t = parts.join(to);
+    });
     if (t !== text(file)) setText(file, t);
+  }
+  if (params.requireMatches && inScopeFiles > 0) {
+    params.pairs.forEach(([from], i) => {
+      if (!matched[i]) {
+        throw new Error(`relocateRefs: required anchor not found in ${(params.paths || ['**/*']).join(', ')}: ${JSON.stringify(String(from).slice(0, 80))}`);
+      }
+    });
   }
 }
 

@@ -92,11 +92,89 @@ test('a fresh scaffold ignores the agent scratch location .agentex/scratch/', ()
   assert.strictEqual(checkIgnored(dir, '.agentex/scratch/cases.json'), true);
 });
 
-test('the prior entries are unchanged and in order; the scratch entry is appended last', () => {
-  assert.deepStrictEqual(scaffold.GITIGNORE_ENTRIES.map(e => e.entry), [...PRIOR_ENTRIES, '.agentex/scratch/']);
+test('the prior entries are unchanged and in order; the scratch entry follows them, then node_modules/', () => {
+  assert.deepStrictEqual(scaffold.GITIGNORE_ENTRIES.map(e => e.entry), [...PRIOR_ENTRIES, '.agentex/scratch/', 'node_modules/']);
   const lines = fs.readFileSync(path.join(scaffoldedRepo(), '.gitignore'), 'utf8').split('\n')
     .filter(l => l && !l.startsWith('#'));
-  assert.deepStrictEqual(lines, [...PRIOR_ENTRIES, '.agentex/scratch/']);
+  assert.deepStrictEqual(lines, [...PRIOR_ENTRIES, '.agentex/scratch/', 'node_modules/']);
+});
+
+test('a fresh scaffold ignores node_modules/ (locally installed dependencies)', () => {
+  const dir = scaffoldedRepo();
+  assert.match(fs.readFileSync(path.join(dir, '.gitignore'), 'utf8'), /^node_modules\/$/m);
+  assert.strictEqual(checkIgnored(dir, 'node_modules/@playwright/cli/package.json'), true);
+  assert.strictEqual(checkIgnored(dir, 'node_modules/.bin/playwright-cli'), true);
+});
+
+test('node_modules/: an equivalent spelling or a deliberate un-ignore counts as covered (byte-identical)', () => {
+  for (const line of ['node_modules', '/node_modules/', '/node_modules', '!node_modules/', '!node_modules', '!**/node_modules/', '!**/node_modules', '**/node_modules/**', '!**/node_modules/**']) {
+    const dir = proj({ '.gitignore': `${[...PRIOR_ENTRIES, '.agentex/scratch/'].join('\n')}\n${line}\n` });
+    assert.deepStrictEqual(scaffold.gitignoreMissing(dir), [], line);
+    const before = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
+    scaffold.ensureGitignore(dir);
+    assert.strictEqual(fs.readFileSync(path.join(dir, '.gitignore'), 'utf8'), before, `${line}: byte-identical`);
+  }
+});
+
+test('node_modules/: **/ spelling covers at any depth in real git, and a !**/ negation is never overridden (F7)', () => {
+  const { execFileSync } = require('node:child_process');
+  const initRepo = (dir) => execFileSync('git', ['-C', dir, 'init', '-q']);
+
+  const positive = proj({ '.gitignore': `${[...PRIOR_ENTRIES, '.agentex/scratch/'].join('\n')}\n**/node_modules/\n` });
+  assert.deepStrictEqual(scaffold.gitignoreMissing(positive), []);
+  const positiveBefore = fs.readFileSync(path.join(positive, '.gitignore'), 'utf8');
+  scaffold.ensureGitignore(positive);
+  assert.strictEqual(fs.readFileSync(path.join(positive, '.gitignore'), 'utf8'), positiveBefore, 'byte-identical');
+  initRepo(positive);
+  assert.strictEqual(checkIgnored(positive, 'node_modules/x.js'), true);
+  assert.strictEqual(checkIgnored(positive, 'sub/project/node_modules/x.js'), true, '**/ covers nested trees in real git');
+
+  const negated = proj({ '.gitignore': `${[...PRIOR_ENTRIES, '.agentex/scratch/'].join('\n')}\n!**/node_modules/\n` });
+  assert.deepStrictEqual(scaffold.gitignoreMissing(negated), [], 'a deliberate !**/ un-ignore counts as covered');
+  const negatedBefore = fs.readFileSync(path.join(negated, '.gitignore'), 'utf8');
+  scaffold.ensureGitignore(negated);
+  assert.strictEqual(fs.readFileSync(path.join(negated, '.gitignore'), 'utf8'), negatedBefore,
+    'scaffold must not append node_modules/ over the user negation');
+  initRepo(negated);
+  assert.strictEqual(checkIgnored(negated, 'node_modules/x.js'), false, 'the negation still wins in real git');
+});
+
+test('node_modules/: the **/node_modules/** contents spelling covers in real git, and its negation is never overridden (N6)', () => {
+  const { execFileSync } = require('node:child_process');
+
+  const positive = proj({ '.gitignore': `${[...PRIOR_ENTRIES, '.agentex/scratch/'].join('\n')}\n**/node_modules/**\n` });
+  assert.deepStrictEqual(scaffold.gitignoreMissing(positive), []);
+  const positiveBefore = fs.readFileSync(path.join(positive, '.gitignore'), 'utf8');
+  scaffold.ensureGitignore(positive);
+  assert.strictEqual(fs.readFileSync(path.join(positive, '.gitignore'), 'utf8'), positiveBefore, 'byte-identical');
+  execFileSync('git', ['-C', positive, 'init', '-q']);
+  assert.strictEqual(checkIgnored(positive, 'node_modules/@playwright/cli/package.json'), true);
+  assert.strictEqual(checkIgnored(positive, 'sub/project/node_modules/x.js'), true, 'contents spelling covers nested trees in real git');
+
+  const negated = proj({ '.gitignore': `${[...PRIOR_ENTRIES, '.agentex/scratch/'].join('\n')}\n!**/node_modules/**\n` });
+  assert.deepStrictEqual(scaffold.gitignoreMissing(negated), [], 'a deliberate !**/node_modules/** un-ignore counts as covered');
+  const negatedBefore = fs.readFileSync(path.join(negated, '.gitignore'), 'utf8');
+  scaffold.ensureGitignore(negated);
+  assert.strictEqual(fs.readFileSync(path.join(negated, '.gitignore'), 'utf8'), negatedBefore,
+    'scaffold must not append node_modules/ over the user negation; repeated run stays byte-identical');
+  scaffold.ensureGitignore(negated);
+  assert.strictEqual(fs.readFileSync(path.join(negated, '.gitignore'), 'utf8'), negatedBefore, 'second run also byte-identical');
+  execFileSync('git', ['-C', negated, 'init', '-q']);
+  assert.strictEqual(checkIgnored(negated, 'node_modules/x.js'), false, 'the negation still wins in real git');
+});
+
+test('node_modules/: user-owned .gitignore content is preserved; only the missing entry is appended, idempotently', () => {
+  const mine = '# my own ignores\nmy-notes/\n*.log\n';
+  const dir = proj({ '.gitignore': mine });
+  const a = scaffold.ensureGitignore(dir);
+  assert.strictEqual(a.kind, 'created');
+  const gi = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
+  assert.ok(gi.startsWith(mine), 'user content untouched at the top');
+  assert.match(gi, /^node_modules\/$/m);
+  assert.deepStrictEqual(scaffold.gitignoreMissing(dir), []);
+  const before = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
+  scaffold.ensureGitignore(dir);
+  assert.strictEqual(fs.readFileSync(path.join(dir, '.gitignore'), 'utf8'), before, 'second run adds nothing');
 });
 
 test('the entries stay narrow: committed plugin files, qa-watchlist, .claude and executions are never ignored', () => {
@@ -116,7 +194,7 @@ test('the entries stay narrow: committed plugin files, qa-watchlist, .claude and
 
 test('the scratch entry: an equivalent spelling or a deliberate un-ignore counts as covered', () => {
   for (const line of ['.agentex/scratch', '/.agentex/scratch/', '.agentex/', '!.agentex/scratch/', '!/.agentex/scratch']) {
-    const dir = proj({ '.gitignore': `${PRIOR_ENTRIES.join('\n')}\n${line}\n` });
+    const dir = proj({ '.gitignore': `${[...PRIOR_ENTRIES, 'node_modules/'].join('\n')}\n${line}\n` });
     assert.deepStrictEqual(scaffold.gitignoreMissing(dir), [], line);
     const before = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
     scaffold.ensureGitignore(dir);

@@ -872,11 +872,135 @@ test('opencode (working-tree host config + overlay): generated init-test is AGEN
   assert.ok(!initCmd.includes('.claude/settings.json'), 'no Claude permissions instructions remain');
   assert.ok(!initCmd.includes('CLAUDE.md guidance'));
   assert.ok(!initCmd.includes('`CLAUDE.md`'), 'no CLAUDE.md references remain in the generated command');
+  // Interactive prerequisite setup (OpenCode-only step 5). Ordering is asserted,
+  // not just presence: detect manager -> preflight (--manager) -> Node/all-present
+  // branches -> one approval -> CLI install -> Chromium install -> re-verify.
+  const at = (needle) => initCmd.indexOf(needle);
+  const order = [
+    'Detect the project\'s package manager',
+    '--needs browser --manager <detected-manager>',
+    'ask **one** question',
+    '(1) the CLI install command',
+    '(2) The Chromium',
+    '(3) Re-run the same\n   preflight command',
+  ];
+  for (let i = 1; i < order.length; i++) {
+    assert.ok(at(order[i - 1]) >= 0 && at(order[i]) > at(order[i - 1]),
+      `step order: "${order[i - 1]}" must precede "${order[i]}"`);
+  }
+  assert.ok(initCmd.includes('interactive prerequisite setup (OpenCode)'), 'step 5 replaced with the OpenCode setup flow');
+  assert.ok(!initCmd.includes('mention they need'), 'the generic source anchor sentence is replaced, not kept');
+  assert.ok(initCmd.includes('<agentex-root>/.opencode/skills/test-execution/scripts/preflight.js" --needs browser --manager <detected-manager>'), 'relocated preflight command with the detected-manager hint');
+  assert.ok(initCmd.includes('Passing `--manager <detected-manager>`'), 'manager-hint probe explained (local CLI verification, no npx)');
+  assert.ok(initCmd.includes('`node`') && initCmd.includes('`playwright-cli`') && initCmd.includes('`chromium`'), 'all three readiness fields named');
+  assert.ok(initCmd.includes('packageManager'), 'packageManager field detection');
+  for (const lock of ['pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'package-lock.json']) {
+    assert.ok(initCmd.includes(lock), `lockfile detection: ${lock}`);
+  }
+  // Exact commands, per manager, in the approval question — CLI before Chromium.
+  assert.ok(at('ask **one** question') < at('npm install -D @playwright/cli'), 'commands are shown in the approval question');
+  for (const [install, browser] of [
+    ['npm install -D @playwright/cli', 'npx playwright-cli install-browser chromium'],
+    ['pnpm add -D @playwright/cli', 'pnpm exec playwright-cli install-browser chromium'],
+    ['yarn add -D @playwright/cli', 'yarn playwright-cli install-browser chromium'],
+    ['bun add -d @playwright/cli', 'bunx playwright-cli install-browser chromium'],
+  ]) {
+    assert.ok(initCmd.includes(install), `exact install command shown: ${install}`);
+    assert.ok(initCmd.includes(browser), `exact browser command shown: ${browser}`);
+    assert.ok(at(browser) > at(install), `CLI installation precedes Chromium installation for: ${install}`);
+  }
+  // F1: Yarn Classic gets `yarn <bin>`, Berry gets `yarn exec` — never exec as the only form.
+  assert.ok(initCmd.includes('Yarn Classic 1.x') && /Yarn\s+Berry 2\+/.test(initCmd), 'yarn form branched by major version');
+  assert.ok(!initCmd.includes('then `yarn exec playwright-cli install-browser chromium`;'), 'yarn exec is no longer the sole yarn form');
+  // N7: an undeterminable Yarn major stops before approval and before any Yarn
+  // browser command is presented — never a guessed Classic/Berry form.
+  const yarnStopAt = at('cannot be determined');
+  assert.ok(yarnStopAt >= 0 && initCmd.includes('stop before the approval question'), 'undeterminable Yarn major is an explicit stop');
+  assert.ok(initCmd.includes('do not guess whether the project uses Yarn'), 'no guessed Classic/Berry form');
+  assert.ok(yarnStopAt < at('ask **one** question'), 'Yarn stop precedes the approval question');
+  assert.ok(yarnStopAt < at('yarn playwright-cli install-browser chromium'), 'Yarn stop precedes any Yarn installation instruction');
+  assert.ok(at('Detect the project\'s package manager') < yarnStopAt, 'Yarn stop sits in the detection step');
+  assert.ok(initCmd.includes('could not be determined from the'), 'Yarn stop names the undeterminable version source');
+  assert.ok(/confirm whether the project uses\s+Yarn Classic \(1\.x\) or Yarn Berry \(2\+\)/.test(initCmd), 'Yarn stop asks the user to confirm the major or fix the installation');
+  assert.ok(initCmd.includes('`question` tool'), 'approval via the OpenCode question tool');
+  assert.ok(initCmd.includes('chromium.dir'), 'Chromium cache location shown from preflight');
+  assert.ok(initCmd.includes('PLAYWRIGHT_BROWSERS_PATH'), 'external browser-cache env honored');
+  assert.ok(initCmd.includes('node_modules/'), 'project-local files named');
+  assert.ok(initCmd.includes('never global'), 'project-local only');
+  assert.ok(initCmd.includes('never fall back to npm'), 'no silent manager switch');
+  assert.ok(initCmd.includes('not one of npm/pnpm/yarn/bun'), 'unsupported/ambiguous manager stops instead of guessing');
+  assert.ok(!initCmd.includes('AskUserQuestion'), 'no Claude question tool name remains');
+  // Node failure stops BEFORE any approval or installation.
+  const nodeBranch = initCmd.slice(at('**Node missing or below the minimum**'), at('**All three pass**'));
+  assert.ok(nodeBranch.includes('stop this setup flow at once'), 'Node failure stops the flow');
+  assert.ok(nodeBranch.includes('ask no install question') && nodeBranch.includes('run no install commands'), 'Node failure: no question, no installs');
+  assert.ok(at('**Node missing or below the minimum**') < at('ask **one** question'), 'Node branch precedes the approval question');
+  // All-present installs neither.
+  const allPresent = initCmd.slice(at('**All three pass**'), at('**Only `@playwright/cli`'));
+  assert.ok(allPresent.includes('ask nothing and install nothing'), 'all-present path installs nothing');
+  // Decline (F6): no installation into the project is initiated; never claims readiness.
+  const declineAt = at('initiates no installation');
+  assert.ok(declineAt > at('ask **one** question') && declineAt < at('After explicit approval'), 'decline is resolved before any install step');
+  assert.ok(initCmd.includes('none of them installs anything'), 'pre-approval checks claim no project installation');
+  assert.ok(!initCmd.includes('nothing was installed or changed'), 'F6: no absolute nothing-changed claim remains');
+  // Shell permission is an independent second gate; its denial stops execution.
+  const shellGate = initCmd.slice(at('On approval, note'), at('After explicit approval'));
+  assert.ok(shellGate.includes('separate, independent second gate'), 'native shell permission check is the second gate');
+  assert.ok(shellGate.includes('declines a shell-permission prompt'), 'shell-permission denial is the abort case');
+  assert.ok(shellGate.includes('do not treat that abort as the end of your turn'), 'a denied tool call must not end the turn silently');
+  assert.ok(shellGate.includes('do not end\n   silently') && shellGate.includes('run no further install command'), 'denial stops the sequence with no further installs');
+  assert.ok(!shellGate.includes('stop at once and report that partial state'), 'weak one-line denial wording replaced');
+  // Execution guards: CLI only if missing, Chromium only if missing, readiness gated on the re-run.
+  const execPara = initCmd.slice(at('After explicit approval'));
+  assert.ok(execPara.includes('(1) the CLI install command, only if the CLI is missing'), 'CLI install is conditional on CLI missing');
+  assert.ok(execPara.includes('only if Chromium is missing'), 'Chromium install is conditional on Chromium missing (F4)');
+  assert.ok(execPara.includes('if both CLI and\n   Chromium were present, neither command runs'), 'both-present installs neither (F4)');
+  assert.ok(at('(1) the CLI install command') < at('(2) The Chromium') && at('(2) The Chromium') < at('(3) Re-run'), 'execution order CLI -> Chromium -> verify');
+  assert.ok(execPara.includes('Report ready only when'), 'readiness gated on the re-run');
+  assert.ok(execPara.includes('never claim the environment is ready'), 'failed verification never claims readiness');
+  // Denied/failed installs: mandatory final report (found in the smoke test to be
+  // missing when the model ended its turn right after a permission denial).
+  assert.ok(at('Denied or failed installation commands') > at('(3) Re-run'), 'denial-report paragraph follows the execution steps');
+  assert.ok(execPara.includes('states installation was not completed'), 'final report states non-completion');
+  assert.ok(execPara.includes('names the') && /command that was denied or failed/.test(execPara), 'final report names the denied/failed command');
+  assert.ok(/not ready for browser\s+tests/.test(execPara), 'final report says the project is not ready');
+  assert.ok(execPara.includes('reports any partial state exactly'), 'final report covers partial state');
+  assert.ok(/re-run\s+`\/init-test` and approve/.test(execPara), 'final report gives the re-run next step');
+  assert.ok(execPara.includes('Never claim\n   success or readiness for a denied or failed install'), 'no success claim on denial/failure');
   assert.ok(res.files.has('.opencode/templates/opencode.jsonc.example'), 'permissions example ships in the generated tree (and therefore in --export)');
   const snippet = require('./transforms.js').text(res.files.get('.opencode/templates/opencode.jsonc.example'));
   assert.ok(snippet.includes('"permissions"'));
   assert.ok(snippet.includes('"resource": "node *"'));
   assert.ok(snippet.includes('"resource": "**/.env"'), 'root-path secret denies present');
+});
+
+test('other hosts (working-tree): generated init-test does NOT receive the OpenCode interactive installation flow', () => {
+  // claude: commands/init-test.md ships as-is — manual offer only, anchor clause retained.
+  const claudeDir = opencodeFixture();
+  write(claudeDir, 'hosts/claude/host.json', fs.readFileSync(path.join(REPO, 'hosts', 'claude', 'host.json'), 'utf8'));
+  write(claudeDir, 'commands/init-test.md', fs.readFileSync(path.join(REPO, 'commands', 'init-test.md'), 'utf8'));
+  commitAll(claudeDir, 'claude init-test fixture');
+  const claudeRes = buildTree({ cwd: claudeDir, source: 'main', host: 'claude' });
+  assert.deepStrictEqual(claudeRes.findings, [], JSON.stringify(claudeRes.findings.slice(0, 5)));
+  const claudeCmd = require('./transforms.js').text(claudeRes.files.get('commands/init-test.md'));
+  assert.ok(!claudeCmd.includes('interactive prerequisite setup'), 'claude init-test has no OpenCode setup flow');
+  assert.ok(!claudeCmd.includes('--manager'), 'claude init-test has no manager-hint preflight');
+  assert.ok(claudeCmd.includes('mention they need'), 'claude keeps the manual offer anchor');
+  assert.ok(claudeCmd.includes('Chromium browser available'), 'claude sees only the shared anchor clause');
+
+  // codex: commands become skills — the converted init-test skill likewise stays manual.
+  const codexDir = opencodeFixture();
+  // codex's manifest guard requires author; the shared fixture manifest omits it.
+  write(codexDir, '.claude-plugin/plugin.json', '{"name":"agentex","version":"1.0.0","description":"d","license":"MIT","author":"fixture"}\n');
+  write(codexDir, 'hosts/codex/host.json', fs.readFileSync(path.join(REPO, 'hosts', 'codex', 'host.json'), 'utf8'));
+  write(codexDir, 'commands/init-test.md', fs.readFileSync(path.join(REPO, 'commands', 'init-test.md'), 'utf8'));
+  commitAll(codexDir, 'codex init-test fixture');
+  const codexRes = buildTree({ cwd: codexDir, source: 'main', host: 'codex' });
+  assert.deepStrictEqual(codexRes.findings, [], JSON.stringify(codexRes.findings.slice(0, 5)));
+  const codexCmd = require('./transforms.js').text(codexRes.files.get('skills/init-test/SKILL.md'));
+  assert.ok(!codexCmd.includes('interactive prerequisite setup'), 'codex init-test skill has no OpenCode setup flow');
+  assert.ok(!codexCmd.includes('--manager'), 'codex init-test skill has no manager-hint preflight');
+  assert.ok(codexCmd.includes('mention they need'), 'codex keeps the manual offer anchor');
 });
 
 test('this repo, claude: generated init-test retains CLAUDE.md guidance and .claude/settings.json', () => {

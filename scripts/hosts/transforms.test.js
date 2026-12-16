@@ -231,6 +231,29 @@ test('relocateRefs: literal pairs apply only inside the path scope', () => {
   assert.throws(() => T.TRANSFORMS.relocateRefs(files, {}), /pairs required/);
 });
 
+test('relocateRefs requireMatches: a missing anchor fails loudly; a present anchor applies; without the flag the legacy no-op is kept', () => {
+  const present = tree({ '.opencode/commands/init-test.md': 'step text\nANCHOR HERE\nmore\n' });
+  T.TRANSFORMS.relocateRefs(present, { paths: ['.opencode/commands/init-test.md'], requireMatches: true, pairs: [['ANCHOR HERE', 'REPLACED']] });
+  assert.ok(read(present, '.opencode/commands/init-test.md').includes('REPLACED'));
+
+  const missing = tree({ '.opencode/commands/init-test.md': 'step text\netwas reflowed\nmore\n' });
+  assert.throws(
+    () => T.TRANSFORMS.relocateRefs(missing, { paths: ['.opencode/commands/init-test.md'], requireMatches: true, pairs: [['ANCHOR HERE', 'REPLACED']] }),
+    /relocateRefs: required anchor not found/);
+  // Same missing anchor WITHOUT the flag: silent no-op, exactly the legacy behavior.
+  const legacy = tree({ '.opencode/commands/init-test.md': 'step text\netwas reflowed\nmore\n' });
+  T.TRANSFORMS.relocateRefs(legacy, { paths: ['.opencode/commands/init-test.md'], pairs: [['ANCHOR HERE', 'REPLACED']] });
+  assert.ok(read(legacy, '.opencode/commands/init-test.md').includes('etwas reflowed'));
+  // Every pair must match: one good pair does not excuse a missing second pair.
+  // No in-scope file at all (a minimal tree without the scoped path): not failed.
+  const absent = tree({ 'other.md': 'nothing scoped here\n' });
+  T.TRANSFORMS.relocateRefs(absent, { paths: ['.opencode/commands/init-test.md'], requireMatches: true, pairs: [['ANCHOR HERE', 'REPLACED']] });
+  const partial = tree({ 'a.md': 'ANCHOR HERE only\n' });
+  assert.throws(
+    () => T.TRANSFORMS.relocateRefs(partial, { paths: ['**/*.md'], requireMatches: true, pairs: [['ANCHOR HERE', 'X'], ['ABSENT ANCHOR', 'Y']] }),
+    /required anchor not found.*ABSENT ANCHOR/);
+});
+
 test('moveFiles: single files relocate; missing source or collision throws', () => {
   const files = tree({ '.env.example': 'x', 'settings.example.json': 'y', 'keep.md': 'z' });
   T.TRANSFORMS.moveFiles(files, { pairs: [['.env.example', '.opencode/.env.example'], ['settings.example.json', '.opencode/settings.example.json']] });

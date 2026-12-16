@@ -839,7 +839,7 @@ test('m05: a project with no .gitignore gets one covering all three', () => {
   assert.ok(!exists(dir, '.gitignore'));
   assert.strictEqual(run(dir).code, 0);
   const gi = readText(dir, '.gitignore');
-  for (const line of ['.env', 'test/.auth/', '.playwright-cli/', 'test/.ui-baselines/', '.agentex/cache/']) {
+  for (const line of ['.env', 'test/.auth/', '.playwright-cli/', 'test/.ui-baselines/', '.agentex/cache/', 'node_modules/']) {
     assert.match(gi, new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
   }
   assert.match(gi, /^# AgenTeX/m, 'the block says why these lines are there');
@@ -849,7 +849,7 @@ test('m05: a project with no .gitignore gets one covering all three', () => {
 test('m05: entries already covered under another spelling are not rewritten', () => {
   const dir = repo({
     'test/suite1/smoke.md': SPEC_02,
-    '.gitignore': '*.env\n.auth/\n.playwright-cli\n.ui-baselines/\n.agentex/\n',
+    '.gitignore': '*.env\n.auth/\n.playwright-cli\n.ui-baselines/\n.agentex/\nnode_modules/\n',
     '.env': 'AZURE_PAT=\n',
   });
   const before = readText(dir, '.gitignore');
@@ -862,7 +862,7 @@ test('m05: entries already covered under another spelling are not rewritten', ()
 test('m05: the documented commit opt-in (!.agentex/cache/) is never re-ignored over', () => {
   const dir = repo({
     'test/suite1/smoke.md': SPEC_02,
-    '.gitignore': '.env\ntest/.auth/\n.playwright-cli/\ntest/.ui-baselines/\n!.agentex/cache/\n.agentex/scratch/\n',
+    '.gitignore': '.env\ntest/.auth/\n.playwright-cli/\ntest/.ui-baselines/\n!.agentex/cache/\n.agentex/scratch/\nnode_modules/\n',
     '.env': 'AZURE_PAT=\n',
   });
   const before = readText(dir, '.gitignore');
@@ -895,6 +895,7 @@ test('m05 + init: fresh scaffold gitignores sessions and scratch, not just .env'
   assert.match(gi, /^\.env$/m);
   assert.match(gi, /^test\/\.auth\/$/m);
   assert.match(gi, /^\.playwright-cli\/$/m);
+  assert.match(gi, /^node_modules\/$/m);
 });
 
 // The agent scratch location (.agentex/scratch/) reaches existing projects through

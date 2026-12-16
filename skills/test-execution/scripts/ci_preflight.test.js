@@ -290,6 +290,16 @@ const codes = (j) => (j.blockedReasons || []).map((b) => b.code);
     assert.strictEqual(r.json.checks.apiTarget.ok, null);
   });
 
+  await test('shared browser check: ci_preflight imports checkBrowser from preflight.js (no local copy)', async () => {
+    const src = fs.readFileSync(SCRIPT, 'utf8');
+    assert.match(src, /checkBrowser\s*\} = require\(path\.join\(__dirname, 'preflight\.js'\)\)/, 'checkBrowser imported from the shared preflight.js');
+    assert.ok(!/function checkBrowser\(/.test(src), 'no local checkBrowser definition remains');
+    assert.ok(!/function defaultBrowsersDir\(/.test(src), 'no local defaultBrowsersDir definition remains');
+    const shared = require(path.join(__dirname, 'preflight.js'));
+    assert.strictEqual(typeof shared.checkBrowser, 'function', 'preflight.js exports checkBrowser');
+    assert.strictEqual(typeof shared.defaultBrowsersDir, 'function', 'preflight.js exports defaultBrowsersDir');
+  });
+
   await test('structural pin: ci_preflight.js contains no process.exit(', async () => {
     const src = fs.readFileSync(SCRIPT, 'utf8');
     assert.ok(!src.includes('process.exit('), 'ci_preflight.js must not force-exit (exitCode + drain)');
