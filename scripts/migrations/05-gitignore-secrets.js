@@ -5,13 +5,15 @@
 // both of which hold a live session. It also adds test/.ui-baselines/ — the ui-check
 // fallback baseline cache — and .agentex/cache/, the tracker field-metadata cache
 // (rebuilt on demand; committing it is the documented !.agentex/cache/ opt-in,
-// which counts as covered and is never overridden). Append-only,
+// which counts as covered and is never overridden) — plus node_modules/, the
+// locally installed dependency tree the package manager rebuilds on demand.
+// Append-only,
 // per missing entry, via the same shared scaffold action /init-test uses.
 const { gitignoreMissing, ensureGitignore } = require('../lib/scaffold.js');
 
 module.exports = {
   id: 'gitignore-secrets',
-  title: 'Ensure .gitignore covers .env, saved sessions, browser scratch and the caches',
+  title: 'Ensure .gitignore covers .env, saved sessions, browser scratch, the caches and node_modules/',
 
   detect(ctx) { return gitignoreMissing(ctx.projectRoot).length > 0; },
 

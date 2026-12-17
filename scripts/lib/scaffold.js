@@ -72,6 +72,12 @@ function hasEnvFiles(projectRoot) {
 // and is listed in the entry's covers, so this scaffold (and m05) never re-adds
 // the ignore line over the user's opt-in.
 //
+// node_modules/ is not a credential either: it is the project-local dependency
+// tree the package manager rebuilds on demand (the browser-prerequisite setup
+// installs @playwright/cli there). Ignoring it keeps a QA repo from committing
+// vendored dependencies; a deliberate `!node_modules/` un-ignore counts as
+// covered, same as the scratch/cache opt-ins above.
+//
 // Append-only and per-entry: a project that already ignores one of them (under
 // any of the spellings below) keeps its own line; only what is genuinely missing
 // is added.
@@ -108,6 +114,15 @@ const GITIGNORE_ENTRIES = [
       // a deliberate un-ignore: never add the line back over it
       '!.agentex/scratch/', '!.agentex/scratch', '!/.agentex/scratch/', '!/.agentex/scratch'],
   },
+  {
+    entry: 'node_modules/',
+    comment: '# and this one is only locally installed dependencies — rebuilt by the package manager',
+    covers: ['node_modules/', 'node_modules', '/node_modules/', '/node_modules',
+      '**/node_modules/', '**/node_modules', '**/node_modules/**',
+      // a deliberate un-ignore: never add the line back over it
+      '!node_modules/', '!node_modules', '!/node_modules/', '!/node_modules',
+      '!**/node_modules/', '!**/node_modules', '!**/node_modules/**'],
+  },
 ];
 
 const GITIGNORE_HEADER = '# AgenTeX — never commit these: they hold live credentials';
@@ -129,7 +144,7 @@ function ensureGitignore(projectRoot, { dryRun = false } = {}) {
     return {
       kind: 'skipped',
       path: rel(projectRoot, gitignore),
-      note: 'secrets, saved sessions and the caches already gitignored',
+      note: 'secrets, saved sessions, the caches and node_modules/ already gitignored',
     };
   }
   const current = existed ? fs.readFileSync(gitignore, 'utf8') : '';

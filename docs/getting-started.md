@@ -105,8 +105,11 @@ Open the project in OpenCode (V2, with a configured provider/model) and
 discovery is native — no registration step. Register each skill from exactly
 one source: don't also point a `skills` config entry at the exported tree.
 Prerequisites per feature, in the project under test: Node.js 20+, git, and
-for browser steps `@playwright/cli` + a browser binary
-(`npm install -D @playwright/cli && npx playwright-cli install-browser chromium`).
+for browser steps `@playwright/cli` + a Chromium browser binary. You can
+install those two yourself at any time
+(`npm install -D @playwright/cli && npx playwright-cli install-browser chromium`,
+or the equivalent for your package manager) — or let `/agentex:init-test` offer to
+install the missing ones for you, as described next.
 
 - `/agentex:init-test` — scaffold a starting project (sample specs, `config/project.json`,
   `environments/qc.json`, a keys-only `.env`, `integration/` samples,
@@ -115,6 +118,44 @@ for browser steps `@playwright/cli` + a browser binary
   `.opencode/templates/opencode.jsonc.example` into your project's
   `opencode.jsonc` (or `.opencode/opencode.jsonc`) and adjust — AgenTeX does
   not apply them for you.
+  - **Browser prerequisite setup (after the wizard).** Once the Setup Wizard
+    has finished — or was skipped because it was already complete on a re-run
+    — `/agentex:init-test` checks Node.js, `@playwright/cli`, and Chromium with the
+    shared preflight. If all three are present, it asks nothing and installs
+    nothing. If Node.js is missing or below 20, it stops there and tells you
+    to install Node.js first; it never installs Node.js for you.
+  - It detects your package manager before checking prerequisites, from the
+    `packageManager` field in `package.json`, else from a lockfile
+    (`pnpm-lock.yaml`, `yarn.lock`, `bun.lockb`/`bun.lock`,
+    `package-lock.json`), defaulting to npm only when none of those indicates
+    another manager, and passes the detected manager to the preflight so CLI
+    verification does not depend on npm/npx. If the detected manager is not
+    one of npm/pnpm/yarn/bun, is ambiguous, or its executable is not
+    available, it stops and reports that — it never silently switches to
+    another manager or guesses.
+  - Before installing anything, it asks **one** approval question showing the
+    current status, what is missing, the exact commands it would run, the
+    files/directories it would create or change (`package.json`, the lockfile,
+    and `node_modules/` in the project, plus Chromium's browser cache outside
+    the project). Installation is project-local only — never global or
+    elevated — and OpenCode's native shell permission check remains an
+    independent second gate on top of your answer.
+  - Only after explicit approval does it install the missing pieces (Chromium
+    only once the CLI is present, and only if Chromium is itself missing),
+    then re-run the same preflight command — with the detected manager passed
+    through, so CLI verification uses the locally installed CLI rather than
+    npm/npx whatever your manager is (the local CLI is found by searching
+    upward from the project root, so a hoisted workspace/monorepo install
+    counts). It reports ready only when Node.js, the
+    CLI, and Chromium all pass that re-check (Chromium detection is presence
+    in the browser cache directory; a damaged or incomplete download there
+    can still fail when a run first launches it).
+  - Declining initiates no installation into the project; a failed install
+    or failed re-check stops the flow and reports the exact status and any
+    partial installation, without
+    ever claiming readiness (and without retrying with a different package
+    manager). Optional integrations, mobile tooling, and database tools are
+    never installed by this step.
 - `/agentex:execute-test <url>` — sequential run with approval checkpoints.
 - `/agentex:execute-test test/gen-001/test.md` — run exactly that spec file (several
   `.md` paths allowed); add `parallel` for one subagent per file.
