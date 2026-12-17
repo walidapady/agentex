@@ -103,6 +103,13 @@ is part of the install.
   (`.opencode/scripts/secret_scan.js`) works when run manually; the hook's
   plugin discovery does not find an OpenCode install and fails open with a
   loud line (by its documented design) until Phase 2.
+- When a user rejects a native OpenCode shell-permission request during
+  `/init-test`'s prerequisite installation, the agent turn may terminate
+  immediately without producing its final user-facing status report
+  (reproduced in live testing). The safety behavior is unaffected: the
+  rejected command does not execute, AgenTeX does not retry through another
+  route or bypass the denial, and no later installation step runs. The
+  limitation concerns reporting only, not installation safety.
 
 ## Prerequisites
 
@@ -111,6 +118,15 @@ is part of the install.
 - Per feature, in the project under test (same as on Claude Code):
   `@playwright/cli` + a browser binary (browser steps), Appium + a platform
   driver (mobile), `sqlcmd` (DB steps), Azure CLI (Azure resource skill only).
+  For the browser pair, `/init-test` checks Node.js, `@playwright/cli`, and
+  Chromium after the Setup Wizard and — only after one explicit approval
+  question naming the exact commands and files involved — installs just the
+  missing pieces project-locally (your detected package manager; never a
+  silent switch), then re-checks before calling the environment ready.
+  Declining the approval question, or an installation that fails, stops
+  there with the exact status reported. (Exception: rejecting the native
+  shell-permission prompt may end the turn without that final report — see
+  Known limitations above; nothing is installed in that case either.)
 
 Full installation documentation lives on `main` (the OpenCode section of
 `docs/getting-started.md`).
