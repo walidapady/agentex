@@ -64,7 +64,8 @@ Do these steps, then report what was created:
 4. **Permissions reminder** — remind the user to copy the `permissions` block from
    `<agentex-root>/settings.example.json` into their project's `.claude/settings.json`
    if they haven't already (plugin manifests can't ship permission rules).
-5. **Playwright preflight** — mention they need `@playwright/cli` installed
+5. **Playwright preflight** — mention they need `@playwright/cli` installed and a
+   Chromium browser available
    (`npm install -D @playwright/cli && npx playwright-cli install-browser chromium`); offer
    to run it. Do not install without confirmation.
 6. **Git readiness (optional)** — on first runs and re-runs alike. Run:

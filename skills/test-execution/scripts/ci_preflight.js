@@ -50,7 +50,7 @@
 // after async work (the 0.20.1 doctrine; the exit code IS the product here).
 const fs = require('node:fs');
 const path = require('node:path');
-const { probe, probePlaywrightCli } = require(path.join(__dirname, 'preflight.js'));
+const { probe, probePlaywrightCli, checkBrowser } = require(path.join(__dirname, 'preflight.js'));
 const pc = require(path.join(__dirname, '..', '..', '..', 'scripts', 'lib', 'project_config.js'));
 
 const TARGET_TIMEOUT_MS = 10_000;
@@ -188,22 +188,6 @@ function checkTools(needs) {
   };
   const failed = ['playwright-cli', 'sqlcmd'].filter((k) => tools[k].ok === false);
   return { ok: tools.node.ok && failed.length === 0, failed, ...tools };
-}
-
-function defaultBrowsersDir() {
-  if (process.env.PLAYWRIGHT_BROWSERS_PATH) return process.env.PLAYWRIGHT_BROWSERS_PATH;
-  const home = require('node:os').homedir();
-  if (process.platform === 'win32') return path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'ms-playwright');
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Caches', 'ms-playwright');
-  return path.join(home, '.cache', 'ms-playwright');
-}
-
-function checkBrowser() {
-  const dir = defaultBrowsersDir();
-  let found = [];
-  try { found = fs.readdirSync(dir).filter((e) => /^(chromium|firefox|webkit)/.test(e)); } catch { /* missing dir */ }
-  if (found.length) return { ok: true, dir, found };
-  return { ok: false, dir, found, error: `no Playwright browser found under ${dir} — run: npx playwright-cli install-browser chromium` };
 }
 
 function checkPluginVersion(cwd, pluginRoot) {
