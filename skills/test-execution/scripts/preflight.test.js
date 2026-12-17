@@ -316,13 +316,94 @@ test('manager-aware probe: no local CLI -> missing for npm/pnpm/bun without any 
   } finally { fs.rmSync(proj, { recursive: true, force: true }); }
 });
 
-test('manager-aware probe: yarn with no local bin falls back to yarn exec and reports missing when it cannot run', () => {
+// A stub `yarn` executable (first on PATH) with scripted --version/exec behavior
+// and a call log — the yarn-probe tests must never depend on the host yarn.
+function stubYarn({ versionOut = '1.22.22', versionExit = 0, execOut = '0.1.26', execExit = 0, execStderr = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentex-pf-stubyarn-'));
+  const record = path.join(dir, 'calls.log');
+  fs.writeFileSync(record, '');
+  fs.writeFileSync(path.join(dir, 'yarn-stub.js'), [
+    "const fs = require('fs');",
+    'const a = process.argv.slice(2);',
+    `fs.appendFileSync(${JSON.stringify(record)}, a.join(' ') + '\\n');`,
+    `if (a[0] === '--version') { (${versionExit} ? console.error : console.log)(${JSON.stringify(versionOut)}); process.exit(${versionExit}); }`,
+    `if (a[0] === 'exec') { (${execStderr ? 'console.error' : 'console.log'})(${JSON.stringify(execOut)}); process.exit(${execExit}); }`,
+    "console.error('stub yarn: unexpected args ' + a.join(' ')); process.exit(1);",
+    '',
+  ].join('\n'));
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(dir, 'yarn.cmd'), `@echo off\r\n"${process.execPath}" "%~dp0yarn-stub.js" %*\r\n`);
+  } else {
+    const shim = path.join(dir, 'yarn');
+    fs.writeFileSync(shim, `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/yarn-stub.js" "$@"\n`);
+    fs.chmodSync(shim, 0o755);
+  }
+  return { dir, record, calls: () => fs.readFileSync(record, 'utf8') };
+}
+function withStubYarn(stub, fn) {
+  const prev = process.env.PATH;
+  process.env.PATH = stub.dir + path.delimiter + (prev || '');
+  try { return fn(); } finally { if (prev === undefined) delete process.env.PATH; else process.env.PATH = prev; }
+}
+
+test('manager-aware probe: Yarn Classic 1.x with no local CLI reports missing and never runs yarn exec (its own version is not a CLI version)', () => {
   const { probePlaywrightCli } = require('./preflight.js');
-  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'agentex-pf-yarnnolocal-'));
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'agentex-pf-yarnclassic-'));
+  const stub = stubYarn({ versionOut: '1.22.22', execOut: '1.22.22', execExit: 0 });
   try {
-    const r = probePlaywrightCli('yarn', proj);
-    assert.strictEqual(r.ok, false, `yarn exec cannot produce a version with no local CLI: ${JSON.stringify(r)}`);
+    const r = withStubYarn(stub, () => probePlaywrightCli('yarn', proj));
+    assert.strictEqual(r.ok, false, JSON.stringify(r));
+    assert.notStrictEqual(r.version, '1.22.22', 'Yarn Classic\'s own version must never be accepted as the CLI version');
+    assert.match(r.error, /Yarn Classic 1\.x/);
+    assert.match(r.error, /not installed in this project/);
+    assert.ok(!/^exec /m.test(stub.calls()), `Classic must not reach yarn exec; calls were:\n${stub.calls()}`);
+  } finally {
+    fs.rmSync(proj, { recursive: true, force: true });
+    fs.rmSync(stub.dir, { recursive: true, force: true });
+  }
+});
+
+test('manager-aware probe: Yarn Berry verifies a PnP CLI via yarn exec; missing and version-echoing execs report missing', () => {
+  const { probePlaywrightCli } = require('./preflight.js');
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'agentex-pf-yarnberry-'));
+  try {
+    const okStub = stubYarn({ versionOut: '4.1.1', execOut: '0.1.26', execExit: 0 });
+    try {
+      const r = withStubYarn(okStub, () => probePlaywrightCli('yarn', proj));
+      assert.strictEqual(r.ok, true, JSON.stringify(r));
+      assert.strictEqual(r.version, '0.1.26');
+      assert.ok(/^exec playwright-cli --version$/m.test(okStub.calls()), 'Berry reaches yarn exec');
+    } finally { fs.rmSync(okStub.dir, { recursive: true, force: true }); }
+
+    const missingStub = stubYarn({ versionOut: '4.1.1', execOut: 'playwright-cli: command not found', execExit: 1, execStderr: true });
+    try {
+      const r = withStubYarn(missingStub, () => probePlaywrightCli('yarn', proj));
+      assert.strictEqual(r.ok, false, JSON.stringify(r));
+    } finally { fs.rmSync(missingStub.dir, { recursive: true, force: true }); }
+
+    // An exec that merely echoes Yarn's own version is not a CLI version.
+    const echoStub = stubYarn({ versionOut: '4.1.1', execOut: '4.1.1', execExit: 0 });
+    try {
+      const r = withStubYarn(echoStub, () => probePlaywrightCli('yarn', proj));
+      assert.strictEqual(r.ok, false, JSON.stringify(r));
+      assert.match(r.error, /did not return a Playwright CLI version/);
+    } finally { fs.rmSync(echoStub.dir, { recursive: true, force: true }); }
   } finally { fs.rmSync(proj, { recursive: true, force: true }); }
+});
+
+test('manager-aware probe: undeterminable Yarn version fails safely with a diagnostic and never reaches yarn exec', () => {
+  const { probePlaywrightCli } = require('./preflight.js');
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'agentex-pf-yarnunknown-'));
+  const stub = stubYarn({ versionOut: 'yarn: command failed', versionExit: 1, execOut: '0.1.26', execExit: 0 });
+  try {
+    const r = withStubYarn(stub, () => probePlaywrightCli('yarn', proj));
+    assert.strictEqual(r.ok, false, JSON.stringify(r));
+    assert.match(r.error, /could not determine Yarn version/);
+    assert.ok(!/^exec /m.test(stub.calls()), `no exec attempt on an undeterminable version; calls were:\n${stub.calls()}`);
+  } finally {
+    fs.rmSync(proj, { recursive: true, force: true });
+    fs.rmSync(stub.dir, { recursive: true, force: true });
+  }
 });
 
 test('end to end (--manager): inventory verifies the local CLI for pnpm/bun, reports unsupported managers by name; no hint keeps the seam', () => {

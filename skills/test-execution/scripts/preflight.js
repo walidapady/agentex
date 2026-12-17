@@ -76,9 +76,12 @@ function judgePlaywrightCliProbe(r) {
 //      working: `npx playwright-cli` resolves that same local bin first.
 //   2. With an explicit supported manager hint (the interactive /init-test setup
 //      flow passes the detected one): a Yarn Berry Plug'n'Play install has no
-//      node_modules/.bin, so fall back to `yarn exec`; anything else that is not
-//      installed locally is reported missing — never fetched, never probed through
-//      a different manager.
+//      node_modules/.bin, so fall back to `yarn exec` — Berry only, gated on a
+//      `yarn --version` major check. Yarn Classic (1.x) has no `yarn exec` and can
+//      only print its own version there, which must never be mistaken for a CLI
+//      version, so Classic with no local bin is simply reported missing. Anything
+//      else that is not installed locally is reported missing — never fetched,
+//      never probed through a different manager, never guessed.
 //   3. With no hint and no local bin: the legacy `npx playwright-cli --version`
 //      probe, unchanged. The AGENTEX_PWCLI_PROBE_CMD seam is consulted only in this
 //      branch — after the local search — so seam-driven fixture spawns must run
@@ -113,6 +116,19 @@ function probePlaywrightCliBin(binPath) {
   } catch (e) { return { ok: false, error: e.message }; }
 }
 
+// The installed Yarn's own version, from `yarn --version`: {version, major} for
+// the first semver-looking token in its output, or null when the command fails
+// or nothing recognizable comes back (callers must then fail safe, not guess).
+function probeYarnVersion() {
+  try {
+    const r = spawnSync('yarn --version', { encoding: 'utf8', timeout: 60000, shell: true });
+    if (r.error || r.status !== 0) return null;
+    const m = String((r.stdout || '') + '\n' + (r.stderr || '')).match(/\d+\.\d+\.\d+/);
+    if (!m) return null;
+    return { version: m[0], major: parseInt(m[0], 10) };
+  } catch { return null; }
+}
+
 function probePlaywrightCli(manager, cwd = process.cwd()) {
   const hint = manager === undefined || manager === null || String(manager) === '' ? null : String(manager).toLowerCase();
   if (hint !== null && !SUPPORTED_PACKAGE_MANAGERS.includes(hint)) {
@@ -121,10 +137,25 @@ function probePlaywrightCli(manager, cwd = process.cwd()) {
   const local = findLocalPlaywrightCli(cwd);
   if (local) return probePlaywrightCliBin(local);
   if (hint === 'yarn') {
-    // Yarn Berry Plug'n'Play: no node_modules/.bin to probe directly.
+    // Yarn Berry Plug'n'Play: no node_modules/.bin to probe directly. The exec
+    // fallback is Berry-only and gated on the reported major version:
+    // `yarn exec` on Yarn Classic does not run the CLI at all (it can answer with
+    // Yarn's own version), so Classic must never reach it.
+    const yarnVersion = probeYarnVersion();
+    if (!yarnVersion) {
+      return { ok: false, error: 'could not determine Yarn version — yarn --version failed or was unparsable; cannot verify @playwright/cli without guessing between Yarn Classic and Berry' };
+    }
+    if (yarnVersion.major === 1) {
+      return { ok: false, error: 'not installed in this project — no local node_modules/.bin/playwright-cli (Yarn Classic 1.x has no Plug\'n\'Play exec fallback; install @playwright/cli with the detected package manager)' };
+    }
     try {
       const r = spawnSync('yarn exec playwright-cli --version', { encoding: 'utf8', timeout: 60000, shell: true });
-      return judgePlaywrightCliProbe(r);
+      const judged = judgePlaywrightCliProbe(r);
+      // Defensive: an exec that answers with Yarn's own version is not a CLI version.
+      if (judged.ok && judged.version === yarnVersion.version) {
+        return { ok: false, error: 'yarn exec did not return a Playwright CLI version (it reported the Yarn version instead)' };
+      }
+      return judged;
     } catch (e) { return { ok: false, error: e.message }; }
   }
   if (hint !== null) {

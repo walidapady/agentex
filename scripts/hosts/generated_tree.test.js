@@ -133,7 +133,7 @@ const HASHES = {
   '.opencode/skills/test-design/scripts/testplan.js': '1a3eecb5cef085ea',
   '.opencode/skills/test-execution/scripts/ci_gate.js': 'f516557a1bfdd45d',
   '.opencode/skills/test-execution/scripts/ci_preflight.js': '2faa04e43d30dd86',
-  '.opencode/skills/test-execution/scripts/preflight.js': 'b6352f908f4b2b23',
+  '.opencode/skills/test-execution/scripts/preflight.js': '6be20ef02906db5a',
   '.opencode/skills/test-execution/scripts/spec_drivers.js': '0d5bd6920db6c73d',
   '.opencode/skills/test-execution/scripts/write_verdict.js': 'd65f6da2446232ad',
   '.opencode/skills/tracker-ops/scripts/workitem.js': 'ee52c827d22ddf4a',
